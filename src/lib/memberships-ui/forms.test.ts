@@ -50,12 +50,18 @@ describe("startTrialFormSchema", () => {
 });
 
 describe("freezeRequestFormSchema", () => {
-  const request = (firstDay: string, lastDay: string) => parseForm(freezeRequestFormSchema, form({ membershipId: ID, firstDay, lastDay }));
+  const request = (firstDay: string, lastDay: string, category = "TRAVEL") =>
+    parseForm(freezeRequestFormSchema, form({ membershipId: ID, firstDay, lastDay, category }));
 
   it("parses the dates into local calendar days", () => {
     expect(request("2026-12-04", "2026-12-10")).toEqual({
       success: true,
-      data: { membershipId: ID, firstDay: { year: 2026, month: 12, day: 4 }, lastDay: { year: 2026, month: 12, day: 10 } },
+      data: {
+        membershipId: ID,
+        firstDay: { year: 2026, month: 12, day: 4 },
+        lastDay: { year: 2026, month: 12, day: 10 },
+        category: "TRAVEL",
+      },
     });
   });
 
@@ -81,6 +87,19 @@ describe("freezeRequestFormSchema", () => {
       fieldErrors: { firstDay: "Enter a date", lastDay: "Enter a valid date" },
     });
     expect(parseForm(freezeRequestFormSchema, form({ membershipId: ID })).success).toBe(false);
+  });
+
+  it("asks for a reason, one of the four categories", () => {
+    for (const category of ["", "BOREDOM", "travel"]) {
+      expect(request("2026-12-04", "2026-12-10", category)).toEqual({ success: false, fieldErrors: { category: "Choose a reason" } });
+    }
+    expect(parseForm(freezeRequestFormSchema, form({ membershipId: ID, firstDay: "2026-12-04", lastDay: "2026-12-10" }))).toEqual({
+      success: false,
+      fieldErrors: { category: "Choose a reason" },
+    });
+    for (const category of ["TRAVEL", "INJURY_OR_ILLNESS", "WORK", "OTHER"]) {
+      expect(request("2026-12-04", "2026-12-10", category).success).toBe(true);
+    }
   });
 
   it("counts calendar days across a leap day", () => {

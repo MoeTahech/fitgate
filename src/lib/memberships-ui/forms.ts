@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TrialKind } from "@/generated/prisma/enums";
+import { FreezeCategory, TrialKind } from "@/generated/prisma/enums";
 import { emailSchema, fieldErrors } from "@/lib/auth/schemas";
 import { centsToAmountInput, formatMoney, parseAmountToCents } from "@/lib/money";
 import {
@@ -55,11 +55,17 @@ export function localDaysBetween(from: LocalDate, to: LocalDate): number {
 }
 
 /**
- * The freeze request: whole local days `firstDay` to `lastDay`, inclusive, 1 to 30 days. The
- * earliest start depends on the gym's clock; the form sets it as `min`, and the service checks it.
+ * The freeze request: whole local days `firstDay` to `lastDay`, inclusive, 1 to 30 days, and a
+ * reason category. The earliest start depends on the gym's clock; the form sets it as `min`, and
+ * the service checks it.
  */
 export const freezeRequestFormSchema = z
-  .object({ membershipId: idField, firstDay: dateField, lastDay: dateField })
+  .object({
+    membershipId: idField,
+    firstDay: dateField,
+    lastDay: dateField,
+    category: z.enum(FreezeCategory, "Choose a reason"),
+  })
   .superRefine(({ firstDay, lastDay }, ctx) => {
     const span = localDaysBetween(firstDay, lastDay);
     if (span < 0) {

@@ -15,6 +15,7 @@ import {
   createOwnedMembership,
   createPlan,
   createSeat,
+  createThreeMonthPlan,
   createUser,
 } from "../../../../tests/support/factories";
 import { refundPayment, voidPayment } from "./corrections";
@@ -49,6 +50,7 @@ const DAY = 24 * HOUR;
 const NOW = new Date("2026-12-02T08:00:00.000Z");
 const ONE_MONTH_LATER = new Date("2027-01-02T08:00:00.000Z");
 const TWO_MONTHS_LATER = new Date("2027-02-02T08:00:00.000Z");
+const THREE_MONTHS_LATER = new Date("2027-03-02T08:00:00.000Z");
 // Local midnight starting Friday 4 December (the earliest freeze start from NOW).
 const DEC_4 = new Date("2026-12-03T22:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
@@ -194,11 +196,11 @@ describe("getMyMemberships", () => {
   });
 
   it("shows a partner the approved freeze but not the owner's requests", async () => {
-    const plan = await createCouplesPlan();
+    const plan = await createCouplesPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 30 });
     const { admin, member: owner, membershipId } = await manualMembership({ plan });
     const partner = await createUser();
     await createSeat(membershipId, partner.id, { role: "PARTNER" });
-    const requested = await requestFreeze({ userId: owner.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10" });
+    const requested = await requestFreeze({ userId: owner.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "OTHER" });
 
     signInAs(partner);
     expect((await getMyMemberships()).current[0].freezes).toEqual([]);
@@ -255,12 +257,12 @@ describe("getMyMemberships", () => {
   });
 
   it("offers a freeze request from the day after tomorrow until one is open, and shows a lapsed request as cancelled", async () => {
-    const { member, membershipId } = await manualMembership();
+    const { member, membershipId } = await manualMembership({ plan: await createThreeMonthPlan() });
 
     signInAs(member);
     expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ earliestStart: DEC_4 });
 
-    const requested = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10" });
+    const requested = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "OTHER" });
     const pending = (await getMyMemberships()).current[0];
     expect(pending.freezeRequest).toBeNull();
     expect(pending.freezes).toEqual([expect.objectContaining({ id: requested.freezeId, status: "REQUESTED" })]);
@@ -308,13 +310,16 @@ describe("listJoinablePlans and getMyTrialEligibility", () => {
 describe("listPendingFreezes", () => {
   it("lists requested freezes that haven't started, soonest first, and hides a request whose start has passed", async () => {
     const admin = await createUser({ role: "ADMIN" });
-    const soon = await manualMembership({ admin });
-    const later = await manualMembership({ admin });
-    const approved = await manualMembership({ admin });
+    const plan = await createThreeMonthPlan({ name: "Basic 3 months" });
+    const soon = await manualMembership({ admin, plan });
+    const later = await manualMembership({ admin, plan });
+    const approved = await manualMembership({ admin, plan });
+    const freeze = (owner: { member: { id: string }; membershipId: string }, firstDay: string, lastDay: string) =>
+      requestFreeze({ userId: owner.member.id, membershipId: owner.membershipId, firstDay, lastDay, category: "OTHER" });
 
-    const stale = await requestFreeze({ userId: soon.member.id, membershipId: soon.membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05" });
-    const open = await requestFreeze({ userId: later.member.id, membershipId: later.membershipId, firstDay: "2026-12-17", lastDay: "2026-12-20" });
-    const decided = await requestFreeze({ userId: approved.member.id, membershipId: approved.membershipId, firstDay: "2026-12-10", lastDay: "2026-12-12" });
+    const stale = await freeze(soon, "2026-12-04", "2026-12-05");
+    const open = await freeze(later, "2026-12-17", "2026-12-20");
+    const decided = await freeze(approved, "2026-12-10", "2026-12-12");
     await approveFreeze({ actorId: admin.id, freezeId: decided.freezeId });
 
     signInAs(admin);
@@ -322,10 +327,10 @@ describe("listPendingFreezes", () => {
     expect((await listPendingFreezes()).freezes[0]).toMatchObject({
       membershipId: soon.membershipId,
       owner: { id: soon.member.id, name: "Member" },
-      planName: "Basic",
+      planName: "Basic 3 months",
       startsAt: DEC_4,
       requestedAt: NOW,
-      currentPeriodEnd: ONE_MONTH_LATER,
+      currentPeriodEnd: THREE_MONTHS_LATER,
     });
 
     vi.setSystemTime(DEC_4);
@@ -486,10 +491,10 @@ describe("getMembershipDetail", () => {
   });
 
   it("shows display statuses of invites and freezes, and the audit trail of the membership and its rows", async () => {
-    const plan = await createCouplesPlan();
+    const plan = await createCouplesPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 30 });
     const { admin, member, membershipId, paymentId } = await manualMembership({ plan });
     const invite = await createMembershipInvite(membershipId, member.id, { createdAt: at(-8 * DAY), expiresAt: at(-DAY) });
-    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05" });
+    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05", category: "OTHER" });
     await extendManualMembership({ actorId: admin.id, membershipId, method: "CASH" });
     vi.setSystemTime(DEC_4);
 

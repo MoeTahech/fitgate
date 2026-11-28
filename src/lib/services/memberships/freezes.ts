@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import type { FreezeStatus, MembershipFreeze } from "@/generated/prisma/client";
+import { FreezeCategory } from "@/generated/prisma/enums";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/services/audit";
 import { addDaysZoned, startOfZonedDay, zonedParts, type LocalDate } from "@/lib/time";
@@ -29,6 +30,7 @@ const requestInput = z.object({
   membershipId: z.uuid(),
   firstDay: localDateSchema,
   lastDay: localDateSchema,
+  category: z.enum(FreezeCategory),
   ipHash: ipHashSchema,
 });
 
@@ -205,7 +207,7 @@ function shiftDetails(periodShift: PeriodShift | null) {
  * day after tomorrow and before the period end, and no other freeze may be open.
  */
 export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeResult> {
-  const { userId, membershipId, firstDay, lastDay, ipHash } = requestInput.parse(input);
+  const { userId, membershipId, firstDay, lastDay, category, ipHash } = requestInput.parse(input);
   const now = new Date();
 
   try {
@@ -230,7 +232,7 @@ export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeRe
       if (open) throw new MembershipError("FREEZE_ALREADY_OPEN");
 
       const freeze = await tx.membershipFreeze.create({
-        data: { membershipId, requestedById: userId, status: "REQUESTED", startsAt, endsAt, createdAt: now },
+        data: { membershipId, requestedById: userId, status: "REQUESTED", category, startsAt, endsAt, createdAt: now },
       });
       await audit(tx, {
         actorId: userId,

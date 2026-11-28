@@ -176,8 +176,8 @@ describe("extendMembershipAction", () => {
 // Local midnights of Friday 4 December and Friday 11 December: a 7-day freeze from 4 December.
 const DEC_4 = new Date("2026-12-03T22:00:00.000Z");
 const DEC_11 = new Date("2026-12-10T22:00:00.000Z");
-// The front-desk membership recorded at NOW runs one month, to 2 January 10:00.
-const JAN_2 = new Date("2027-01-02T08:00:00.000Z");
+// The front-desk membership recorded at NOW runs three months, to 2 March 10:00.
+const MAR_2 = new Date("2027-03-02T08:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 
 const REFERENCE = "REF-SECRET-1";
@@ -191,7 +191,12 @@ const INVITE_EMAIL = "partner-invite@example.test";
 async function recorded() {
   const admin = await signedInAdmin();
   const owner = await createUser({ name: "Sam Owner" });
-  const plan = await createCouplesPlan({ name: "Couples Basic", priceCents: 5000 });
+  const plan = await createCouplesPlan({
+    name: "Couples Basic 3 months",
+    intervalMonths: 3,
+    maxFreezeDaysPerYear: 30,
+    priceCents: 5000,
+  });
   const { membershipId, paymentId } = await createManualMembership({
     actorId: admin.id,
     userId: owner.id,
@@ -248,7 +253,7 @@ describe("voidPaymentAction", () => {
     expect(result).toEqual({ status: "success", message: "Payment voided. The membership's end moved back." });
     expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({
       status: "ACTIVE",
-      currentPeriodEnd: JAN_2,
+      currentPeriodEnd: MAR_2,
     });
   });
 
@@ -288,7 +293,7 @@ describe("refundPaymentAction", () => {
       refundReason: "Goodwill",
       refundedById: admin.id,
     });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ status: "ACTIVE", currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ status: "ACTIVE", currentPeriodEnd: MAR_2 });
   });
 
   it("refunds the latest payment in full, which withdraws its period like a void", async () => {
@@ -361,7 +366,7 @@ describe("freeze decisions", () => {
       decidedAt: NOW,
     });
     expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({
-      currentPeriodEnd: new Date(JAN_2.getTime() + 7 * DAY),
+      currentPeriodEnd: new Date(MAR_2.getTime() + 7 * DAY),
     });
     expect(cache.refresh).toHaveBeenCalledTimes(1);
   });
@@ -386,7 +391,7 @@ describe("freeze decisions", () => {
       reason: "Peak season",
       decidedById: admin.id,
     });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
   });
 
   it("rejects without a reason, storing none", async () => {
@@ -414,7 +419,7 @@ describe("freeze decisions", () => {
 
     expect(result).toEqual({ status: "success", message: "Freeze cancelled. The membership's end moved back." });
     expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({ status: "CANCELLED" });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
   });
 });
 

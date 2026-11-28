@@ -193,6 +193,27 @@ describe("MembershipCard freezes", () => {
     expect(buttonLabels(root)).toContain("Request freeze");
   });
 
+  it("asks for a required reason from the four categories, with none chosen yet", () => {
+    const root = render({ freezeRequest: request });
+    const select = find(root, byAttr("name", "category"));
+    expect(select?.tag).toBe("select");
+    expect(select?.attrs.required).toBeDefined();
+    expect(formWith(root, "category")).toBe(formWith(root, "firstDay"));
+    const label = find(root, (el) => el.tag === "label" && el.attrs.for === select?.attrs.id);
+    expect(label && textOf(label)).toBe("Reason");
+
+    const options = findAll(select!, byTag("option"));
+    expect(options.map((option) => [option.attrs.value, textOf(option)])).toEqual([
+      ["", "Choose a reason"],
+      ["TRAVEL", "Travel"],
+      ["INJURY_OR_ILLNESS", "Injury or illness"],
+      ["WORK", "Work"],
+      ["OTHER", "Other"],
+    ]);
+    expect(options[0].attrs.disabled).toBeDefined();
+    expect(options[0].attrs.selected).toBeDefined();
+  });
+
   it("submits the freeze request form by script, so a refused request keeps the dates", () => {
     const form = formWith(render({ freezeRequest: request }), "firstDay");
     expect(form).toBeDefined();

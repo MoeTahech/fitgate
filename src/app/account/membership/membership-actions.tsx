@@ -4,9 +4,12 @@ import type { FormEvent } from "react";
 import type { z } from "zod";
 import { useActionResults, type RowAction } from "@/components/action-results";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { InputField } from "@/components/form-field";
+import { InputField, SelectField } from "@/components/form-field";
 import { SubmitButton } from "@/components/submit-button";
+import { NativeSelectOption } from "@/components/ui/native-select";
+import { FreezeCategory } from "@/generated/prisma/enums";
 import { freezeRequestFormSchema, inviteFormSchema } from "@/lib/memberships-ui/forms";
+import { FREEZE_CATEGORY_LABELS } from "@/lib/memberships-ui/labels";
 import { useMembershipForm } from "@/lib/memberships-ui/use-membership-form";
 import {
   cancelFreezeAction,
@@ -256,6 +259,24 @@ export function FreezeRequestForm({
           required
         />
       </div>
+      <SelectField
+        id={`freeze-category-${membershipId}`}
+        name="category"
+        label="Reason"
+        defaultValue=""
+        error={errors.category}
+        required
+        className="w-full sm:w-64"
+      >
+        <NativeSelectOption value="" disabled>
+          Choose a reason
+        </NativeSelectOption>
+        {Object.values(FreezeCategory).map((category) => (
+          <NativeSelectOption key={category} value={category}>
+            {FREEZE_CATEGORY_LABELS[category]}
+          </NativeSelectOption>
+        ))}
+      </SelectField>
       <p className="text-sm text-muted-foreground">The gym approves a freeze before it starts.</p>
       <SubmitButton pending={pending} variant="outline" className="self-start">
         {pending ? "Requesting…" : "Request freeze"}

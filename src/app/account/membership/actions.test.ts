@@ -17,6 +17,7 @@ import {
   createClassTrialPlan,
   createOwnedMembership,
   createPlan,
+  createThreeMonthPlan,
   createSeat,
   createUser,
 } from "../../../../tests/support/factories";
@@ -116,6 +117,14 @@ async function basic() {
   return { owner, plan, membership };
 }
 
+/** A running front-desk Basic 3 months membership (period 5 days ago to 85 days ahead) with its owner. */
+async function basicThreeMonths() {
+  const owner = await createUser({ name: "Sam Owner" });
+  const plan = await createThreeMonthPlan({ name: "Basic 3 months" });
+  const membership = await createOwnedMembership(owner, plan, { startsAt: at(-5 * DAY), currentPeriodEnd: at(85 * DAY) });
+  return { owner, plan, membership };
+}
+
 /** A running Couples membership (period 5 days ago to 25 days ahead) with its owner. */
 async function couples() {
   const owner = await createUser({ name: "Sam Owner" });
@@ -209,24 +218,30 @@ describe("startTrialAction", () => {
 });
 
 describe("requestFreezeAction", () => {
-  function submit(membershipId: string, firstDay: string, lastDay: string) {
-    return requestFreezeAction(IDLE, form({ membershipId, firstDay, lastDay }));
+  function submit(membershipId: string, firstDay: string, lastDay: string, category = "TRAVEL") {
+    return requestFreezeAction(IDLE, form({ membershipId, firstDay, lastDay, category }));
   }
 
   it("requests whole local days, from the first day's midnight to the day after the last", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     signInAs(owner);
 
     const result = await submit(membership.id, "2026-12-04", "2026-12-10");
 
     expect(result).toEqual({ status: "success", message: "Freeze requested. The gym will confirm it before it starts." });
     const freeze = await db.membershipFreeze.findFirstOrThrow({ where: { membershipId: membership.id } });
-    expect(freeze).toMatchObject({ status: "REQUESTED", startsAt: DEC_4, endsAt: DEC_11, requestedById: owner.id });
+    expect(freeze).toMatchObject({
+      status: "REQUESTED",
+      category: "TRAVEL",
+      startsAt: DEC_4,
+      endsAt: DEC_11,
+      requestedById: owner.id,
+    });
     expect(cache.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("reports bad dates on their fields before calling the service", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     signInAs(owner);
 
     await expect(submit(membership.id, "2026-12-10", "2026-12-04")).resolves.toEqual({
@@ -245,8 +260,26 @@ describe("requestFreezeAction", () => {
     expect(cache.refresh).not.toHaveBeenCalled();
   });
 
+  it("reports a missing or unknown reason on its field before calling the service", async () => {
+    const { owner, membership } = await basicThreeMonths();
+    signInAs(owner);
+
+    for (const fields of [
+      { membershipId: membership.id, firstDay: "2026-12-04", lastDay: "2026-12-10" } as Record<string, string>,
+      { membershipId: membership.id, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "" },
+      { membershipId: membership.id, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "BOREDOM" },
+    ]) {
+      await expect(requestFreezeAction(IDLE, form(fields))).resolves.toEqual({
+        status: "error",
+        fieldErrors: { category: "Choose a reason" },
+      });
+    }
+    expect(await db.membershipFreeze.count()).toBe(0);
+    expect(cache.refresh).not.toHaveBeenCalled();
+  });
+
   it("maps a start before the day after tomorrow to the first day field", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     signInAs(owner);
 
     await expect(submit(membership.id, "2026-12-03", "2026-12-05")).resolves.toEqual({
@@ -257,17 +290,17 @@ describe("requestFreezeAction", () => {
   });
 
   it("maps a start after the period end to the first day field", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     signInAs(owner);
 
-    await expect(submit(membership.id, "2026-12-28", "2026-12-30")).resolves.toEqual({
+    await expect(submit(membership.id, "2027-02-26", "2027-02-28")).resolves.toEqual({
       status: "error",
       fieldErrors: { firstDay: FREEZE_DATE_FIELD_ERRORS.AFTER_PERIOD_END.message },
     });
   });
 
   it("shows a stale membership id as a message, not a field error", async () => {
-    const { owner } = await basic();
+    const { owner } = await basicThreeMonths();
     signInAs(owner);
 
     const result = await submit("not-an-id", "2026-12-04", "2026-12-10");
@@ -276,7 +309,7 @@ describe("requestFreezeAction", () => {
   });
 
   it("refuses someone else's membership", async () => {
-    const { membership } = await basic();
+    const { membership } = await basicThreeMonths();
     signInAs(await createUser());
 
     await expect(submit(membership.id, "2026-12-04", "2026-12-10")).resolves.toEqual(memberError("NOT_OWNER"));
@@ -286,7 +319,7 @@ describe("requestFreezeAction", () => {
 
 describe("cancelFreezeAction", () => {
   it("cancels a requested freeze", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     const freeze = await createFreeze(membership.id, owner.id, { startsAt: DEC_4, endsAt: DEC_11 });
     signInAs(owner);
 
@@ -298,13 +331,14 @@ describe("cancelFreezeAction", () => {
   });
 
   it("cancels an approved freeze and moves the end date back", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     const admin = await createUser({ role: "ADMIN" });
     const { freezeId } = await requestFreeze({
       userId: owner.id,
       membershipId: membership.id,
       firstDay: "2026-12-04",
       lastDay: "2026-12-10",
+      category: "OTHER",
       ipHash: null,
     });
     await approveFreeze({ actorId: admin.id, freezeId, ipHash: null });
@@ -318,7 +352,7 @@ describe("cancelFreezeAction", () => {
   });
 
   it("refuses a member who doesn't own the membership and leaves the freeze open", async () => {
-    const { owner, membership } = await basic();
+    const { owner, membership } = await basicThreeMonths();
     const freeze = await createFreeze(membership.id, owner.id, { startsAt: DEC_4, endsAt: DEC_11 });
     signInAs(await createUser());
 

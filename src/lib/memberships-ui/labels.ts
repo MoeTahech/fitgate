@@ -1,4 +1,11 @@
-import type { CreditReason, MemberRole, MembershipSource, PaymentMethod, TrialKind } from "@/generated/prisma/client";
+import type {
+  CreditReason,
+  FreezeCategory,
+  MemberRole,
+  MembershipSource,
+  PaymentMethod,
+  TrialKind,
+} from "@/generated/prisma/client";
 
 export const PAYMENT_METHOD_LABELS: Readonly<Record<PaymentMethod, string>> = {
   CASH: "Cash",
@@ -32,4 +39,11 @@ export const CREDIT_REASON_LABELS: Readonly<Record<CreditReason, string>> = {
   WAITLIST_REFUND: "Waitlist refund",
   ADMIN_ADJUSTMENT: "Adjusted by staff",
   EXPIRY: "Expired",
+};
+
+export const FREEZE_CATEGORY_LABELS: Readonly<Record<FreezeCategory, string>> = {
+  TRAVEL: "Travel",
+  INJURY_OR_ILLNESS: "Injury or illness",
+  WORK: "Work",
+  OTHER: "Other",
 };

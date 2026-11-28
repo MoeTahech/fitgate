@@ -100,6 +100,15 @@ enum FreezeStatus {
   @@map("freeze_status")
 }
 
+enum FreezeCategory {
+  TRAVEL
+  INJURY_OR_ILLNESS
+  WORK
+  OTHER
+
+  @@map("freeze_category")
+}
+
 enum PaymentMethod {
   STRIPE
   CASH
@@ -321,28 +330,29 @@ model OpeningHours {
 // ─── Plans ───────────────────────────────────────────────────────────────────
 
 model Plan {
-  id              String        @id @default(uuid(7)) @db.Uuid
-  slug            String        @unique
-  name            String
-  description     String?
-  type            PlanType
-  openAccess      Boolean       @map("open_access")
-  classAccess     ClassAccess   @map("class_access")
-  credits         Int?
-  billing         BillingType
-  intervalMonths  Int?          @map("interval_months")
-  durationDays    Int?          @map("duration_days")
-  durationMode    DurationMode? @map("duration_mode")
-  priceCents      Int           @map("price_cents")
-  currency        String        @default("usd") @db.Char(3)
-  maxMembers      Int           @default(1) @map("max_members")
-  trialKind       TrialKind?    @map("trial_kind")
-  active          Boolean       @default(true)
-  sortOrder       Int           @default(0) @map("sort_order")
-  stripeProductId String?       @map("stripe_product_id")
-  stripePriceId   String?       @unique @map("stripe_price_id")
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                   String        @id @default(uuid(7)) @db.Uuid
+  slug                 String        @unique
+  name                 String
+  description          String?
+  type                 PlanType
+  openAccess           Boolean       @map("open_access")
+  classAccess          ClassAccess   @map("class_access")
+  credits              Int?
+  billing              BillingType
+  intervalMonths       Int?          @map("interval_months")
+  durationDays         Int?          @map("duration_days")
+  durationMode         DurationMode? @map("duration_mode")
+  priceCents           Int           @map("price_cents")
+  currency             String        @default("usd") @db.Char(3)
+  maxMembers           Int           @default(1) @map("max_members")
+  maxFreezeDaysPerYear Int           @default(0) @map("max_freeze_days_per_year")
+  trialKind            TrialKind?    @map("trial_kind")
+  active               Boolean       @default(true)
+  sortOrder            Int           @default(0) @map("sort_order")
+  stripeProductId      String?       @map("stripe_product_id")
+  stripePriceId        String?       @unique @map("stripe_price_id")
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   memberships Membership[]
 
@@ -432,16 +442,17 @@ model MembershipInvite {
 }
 
 model MembershipFreeze {
-  id            String       @id @default(uuid(7)) @db.Uuid
-  membershipId  String       @map("membership_id") @db.Uuid
-  requestedById String       @map("requested_by_id")
-  startsAt      DateTime     @map("starts_at") @db.Timestamptz(3)
-  endsAt        DateTime     @map("ends_at") @db.Timestamptz(3)
-  status        FreezeStatus @default(REQUESTED)
-  decidedById   String?      @map("decided_by_id")
-  decidedAt     DateTime?    @map("decided_at") @db.Timestamptz(3)
+  id            String         @id @default(uuid(7)) @db.Uuid
+  membershipId  String         @map("membership_id") @db.Uuid
+  requestedById String         @map("requested_by_id")
+  startsAt      DateTime       @map("starts_at") @db.Timestamptz(3)
+  endsAt        DateTime       @map("ends_at") @db.Timestamptz(3)
+  status        FreezeStatus   @default(REQUESTED)
+  category      FreezeCategory
+  decidedById   String?        @map("decided_by_id")
+  decidedAt     DateTime?      @map("decided_at") @db.Timestamptz(3)
   reason        String?
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
 
   membership  Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
   requestedBy User       @relation("FreezeRequester", fields: [requestedById], references: [id], onDelete: Restrict)
