@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { prerenderToNodeStream } from "react-dom/static";
 
 /** Element node of server-rendered markup, for asserting structure and attributes without a DOM. */
 export type MarkupElement = {
@@ -40,8 +41,29 @@ export function parseMarkup(html: string): MarkupElement {
   return root;
 }
 
+/**
+ * Renders without waiting: a pending async server component shows its nearest `<Suspense>`
+ * fallback, so for a route tree this is the prerendered shell.
+ */
 export function renderMarkup(element: ReactElement): MarkupElement {
   return parseMarkup(renderToStaticMarkup(element));
+}
+
+/**
+ * Renders the finished tree: awaits async server components in every `<Suspense>` boundary.
+ * Rejects with the first error React reports, so `notFound()`/`redirect()` digests stay testable.
+ */
+export async function renderServerMarkup(element: ReactElement): Promise<MarkupElement> {
+  let failure: { error: unknown } | undefined;
+  const { prelude } = await prerenderToNodeStream(element, {
+    onError(error) {
+      failure ??= { error };
+    },
+  });
+  const chunks: Buffer[] = [];
+  for await (const chunk of prelude) chunks.push(Buffer.from(chunk));
+  if (failure) throw failure.error;
+  return parseMarkup(Buffer.concat(chunks).toString("utf8"));
 }
 
 export function elements(node: MarkupElement): MarkupElement[] {

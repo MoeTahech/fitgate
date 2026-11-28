@@ -17,8 +17,11 @@ export const MAIN_NAV: readonly NavItem[] = [
   { href: "/admin/users", label: "Admin", match: "/admin", roles: ["ADMIN"] },
 ];
 
+/** Where the admin area starts: the first admin section. */
+export const ADMIN_HOME = "/admin/members";
+
 export const ADMIN_NAV: readonly NavItem[] = [
-  { href: "/admin/members", label: "Members" },
+  { href: ADMIN_HOME, label: "Members" },
   { href: "/admin/memberships", label: "Memberships" },
   { href: "/admin/payments", label: "Payments" },
   { href: "/admin/users", label: "Users" },
