@@ -15,7 +15,7 @@ import {
   type OpenBaseResolution,
   type Tx,
 } from "./internal";
-import { computePeriod, isEnded, isOverdue, type Period } from "./rules";
+import { computePeriod, extendPeriod, isEnded, isOverdue, type Period } from "./rules";
 import {
   ipHashSchema,
   manualPaymentMethodSchema,
@@ -214,8 +214,9 @@ export async function createManualMembership(input: CreateManualMembershipInput)
 
 /**
  * Records a manual payment that extends a running manual membership on a recurring plan by one
- * plan interval, from its current period end. The price comes from the plan, even if the plan
- * is no longer active. A lapsed membership is not extended (`MEMBERSHIP_ENDED`).
+ * plan interval, from its current period end to the end of the day one interval after its last day
+ * (`extendPeriod`). The price comes from the plan, even if the plan is no longer active. A lapsed
+ * membership is not extended (`MEMBERSHIP_ENDED`).
  */
 export async function extendManualMembership(input: ExtendManualMembershipInput): Promise<ManualExtensionResult> {
   const { actorId, membershipId, ipHash, ...fields } = extendInput.parse(input);
@@ -240,8 +241,7 @@ export async function extendManualMembership(input: ExtendManualMembershipInput)
       await assertReferenceUnused(tx, fields);
 
       const previousEnd = membership.currentPeriodEnd;
-      const period = computePeriod(membership.plan, previousEnd, await getGymClock(tx));
-      if (!period) throw new Error("A recurring plan always has a next period");
+      const period = extendPeriod(membership.plan, previousEnd, await getGymClock(tx));
 
       await tx.membership.update({ where: { id: membership.id }, data: { currentPeriodEnd: period.end } });
       const paymentId = await recordPayment(tx, {

@@ -117,11 +117,17 @@ async function basic() {
   return { owner, plan, membership };
 }
 
-/** A running front-desk Basic 3 months membership (period 5 days ago to 85 days ahead) with its owner. */
+/**
+ * A running front-desk Basic 3 months membership (period 5 days ago to closing time on 25 February)
+ * with its owner.
+ */
 async function basicThreeMonths() {
   const owner = await createUser({ name: "Sam Owner" });
   const plan = await createThreeMonthPlan({ name: "Basic 3 months" });
-  const membership = await createOwnedMembership(owner, plan, { startsAt: at(-5 * DAY), currentPeriodEnd: at(85 * DAY) });
+  const membership = await createOwnedMembership(owner, plan, {
+    startsAt: at(-5 * DAY),
+    currentPeriodEnd: new Date("2027-02-25T20:00:00.000Z"),
+  });
   return { owner, plan, membership };
 }
 

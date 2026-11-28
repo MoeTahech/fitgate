@@ -9,8 +9,9 @@ import type {
   Plan,
 } from "@/generated/prisma/client";
 import {
-  addDaysZoned,
-  addMonthsZoned,
+  addDaysToDate,
+  addMonthsToDate,
+  localDateOf,
   localElapsedMs,
   startOfZonedDay,
   zonedParts,
@@ -212,6 +213,42 @@ export function closingTimeOn(day: LocalDate, clock: GymClock): Date | null {
   return zonedToInstant({ year: day.year, month: day.month, day: day.day, minute: hours.closesAtMin }, clock.timeZone);
 }
 
+/**
+ * The end of a period whose last day is `lastDay` (decision 6): the gym's closing time that day,
+ * or the start of the next local day when the gym is closed that day.
+ */
+export function periodEndOn(lastDay: LocalDate, clock: GymClock): Date {
+  return closingTimeOn(lastDay, clock) ?? startOfZonedDay(addDaysToDate(lastDay, 1), clock.timeZone);
+}
+
+/**
+ * The last local day a stored period end covers (decision 7): the day of `end - 1 ms`, so a
+ * closing-time end stays on its day and a midnight end maps back to the day before.
+ */
+export function periodLastDay(end: Date, timeZone: string): LocalDate {
+  return localDateOf(new Date(end.getTime() - 1), timeZone);
+}
+
+/**
+ * The next period of a recurring plan, from `currentEnd` to the end of the day `intervalMonths`
+ * months after the current last day.
+ */
+export function extendPeriod(plan: Pick<Plan, "intervalMonths">, currentEnd: Date, clock: GymClock): Period {
+  const months = requirePositiveInteger("intervalMonths", plan.intervalMonths);
+  const lastDay = addMonthsToDate(periodLastDay(currentEnd, clock.timeZone), months);
+  return { start: currentEnd, end: periodEndOn(lastDay, clock) };
+}
+
+/** The first and last local day of a freeze: `endsAt` is the start of the day after the last. */
+export function freezeLocalDays(f: Pick<FreezeWindow, "startsAt" | "endsAt">, timeZone: string): { firstDay: LocalDate; lastDay: LocalDate } {
+  return { firstDay: localDateOf(f.startsAt, timeZone), lastDay: addDaysToDate(localDateOf(f.endsAt, timeZone), -1) };
+}
+
+/** A period end moved by `days` local days (back when negative), to the end of the shifted last day. */
+export function shiftPeriodEnd(end: Date, days: number, clock: GymClock): Date {
+  return periodEndOn(addDaysToDate(periodLastDay(end, clock.timeZone), days), clock);
+}
+
 function requirePositiveInteger(name: string, value: number | null): number {
   if (value === null || !Number.isInteger(value) || value < 1) {
     throw new RangeError(`Plan ${name} must be a positive integer, got ${value}`);
@@ -220,27 +257,29 @@ function requirePositiveInteger(name: string, value: number | null): number {
 }
 
 /**
- * The period of a membership starting at `start`, in the gym's time zone:
- * - recurring plans end `intervalMonths` calendar months later at the same local time
- *   (day clamped to the end of the month);
- * - one-time ROLLING plans end `durationDays` calendar days later at the same local time;
+ * The period of a membership starting at `start`, in the gym's time zone. The start day is the
+ * local day of `start`, and the period ends at the end of its last day (`periodEndOn`):
+ * - recurring plans: the last day is `intervalMonths` calendar months after the start day
+ *   (clamped to the end of the month);
+ * - one-time ROLLING plans: the last day is `durationDays` calendar days after the start day;
  * - one-time CALENDAR_DAYS plans end at the closing time of the start day.
  * Returns null when a CALENDAR_DAYS plan can't start: no opening hours on the start day,
  * or its closing time has passed.
  */
 export function computePeriod(plan: PeriodPlan, start: Date, clock: GymClock): Period | null {
+  const startDay = localDateOf(start, clock.timeZone);
   if (plan.billing === "RECURRING") {
     const months = requirePositiveInteger("intervalMonths", plan.intervalMonths);
-    return { start, end: addMonthsZoned(start, months, clock.timeZone) };
+    return { start, end: periodEndOn(addMonthsToDate(startDay, months), clock) };
   }
 
   const days = requirePositiveInteger("durationDays", plan.durationDays);
   switch (plan.durationMode) {
     case "ROLLING":
-      return { start, end: addDaysZoned(start, days, clock.timeZone) };
+      return { start, end: periodEndOn(addDaysToDate(startDay, days), clock) };
     case "CALENDAR_DAYS": {
       if (days !== 1) throw new RangeError(`CALENDAR_DAYS plans last 1 day, got ${days}`);
-      const end = closingTimeOn(zonedParts(start, clock.timeZone), clock);
+      const end = closingTimeOn(startDay, clock);
       return end && end.getTime() > start.getTime() ? { start, end } : null;
     }
     default:

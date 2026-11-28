@@ -4,7 +4,7 @@ import type { FreezeStatus, MembershipFreeze } from "@/generated/prisma/client";
 import { FreezeCategory } from "@/generated/prisma/enums";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/services/audit";
-import { addDaysZoned, startOfZonedDay, zonedParts, type LocalDate } from "@/lib/time";
+import { addDaysToDate, addDaysZoned, localDaysBetween, startOfZonedDay, zonedParts, type LocalDate } from "@/lib/time";
 import { MembershipError, toMembershipError, type FreezeDatesDetails } from "./errors";
 import {
   authorizeOwnerOrAdmin,
@@ -18,7 +18,7 @@ import {
   type LockedUser,
   type Tx,
 } from "./internal";
-import { isEnded, isOverdue } from "./rules";
+import { freezeLocalDays, isEnded, isOverdue, shiftPeriodEnd, type GymClock } from "./rules";
 import { FREEZE_LEAD_DAYS, ipHashSchema, localDateSchema, MAX_FREEZE_DAYS, noteSchema, userIdSchema } from "./schemas";
 
 export { FREEZE_LEAD_DAYS, MAX_FREEZE_DAYS };
@@ -63,11 +63,6 @@ function invalidDates(reason: FreezeDatesDetails["reason"]): MembershipError {
   return new MembershipError("INVALID_FREEZE_DATES", { reason });
 }
 
-/** `days` local days after `date`; `startOfZonedDay` rolls an out-of-range day over into the next month. */
-function laterDay(date: LocalDate, days: number): LocalDate {
-  return { year: date.year, month: date.month, day: date.day + days };
-}
-
 /**
  * The freeze window for whole local days `firstDay` to `lastDay` (inclusive): from the start of
  * the first day to the start of the day after the last. 1 to 30 days, starting no earlier than
@@ -75,9 +70,9 @@ function laterDay(date: LocalDate, days: number): LocalDate {
  */
 function freezeWindow(firstDay: LocalDate, lastDay: LocalDate, now: Date, timeZone: string): { startsAt: Date; endsAt: Date } {
   const startsAt = startOfZonedDay(firstDay, timeZone);
-  const endsAt = startOfZonedDay(laterDay(lastDay, 1), timeZone);
+  const endsAt = startOfZonedDay(addDaysToDate(lastDay, 1), timeZone);
   if (endsAt.getTime() <= startsAt.getTime()) throw invalidDates("END_BEFORE_START");
-  if (endsAt.getTime() > startOfZonedDay(laterDay(firstDay, MAX_FREEZE_DAYS), timeZone).getTime()) {
+  if (endsAt.getTime() > startOfZonedDay(addDaysToDate(firstDay, MAX_FREEZE_DAYS), timeZone).getTime()) {
     throw invalidDates("TOO_LONG");
   }
   const earliestDay = zonedParts(addDaysZoned(now, FREEZE_LEAD_DAYS, timeZone), timeZone);
@@ -134,12 +129,20 @@ async function settleFreezes(tx: Tx, membershipId: string, now: Date): Promise<v
   });
 }
 
+/** The whole local days a freeze covers. */
+function freezeDays(freeze: MembershipFreeze, timeZone: string): number {
+  const { firstDay, lastDay } = freezeLocalDays(freeze, timeZone);
+  return localDaysBetween(firstDay, lastDay) + 1;
+}
+
 /**
- * Moves the paid time from `from` on by `shiftMs` (negative to undo a shift): the period end,
- * and the covered periods of the valid payments, so a later rollback lands on a shifted boundary.
+ * Moves the paid time from `from` on by `days` local days (negative to undo a shift): the period
+ * end, and the covered periods of the valid payments, so a later rollback lands on a shifted
+ * boundary. Each end is recomputed from its shifted last day (`shiftPeriodEnd`), never moved by a
+ * fixed duration, so boundaries that were equal stay equal.
  */
-async function shiftPaidTime(tx: Tx, membership: LockedMembership, from: Date, shiftMs: number): Promise<PeriodShift> {
-  const shift = (instant: Date) => new Date(instant.getTime() + shiftMs);
+async function shiftPaidDays(tx: Tx, membership: LockedMembership, from: Date, days: number, clock: GymClock): Promise<PeriodShift> {
+  const shift = (instant: Date) => shiftPeriodEnd(instant, days, clock);
   const previousEnd = membership.currentPeriodEnd;
   const newEnd = shift(previousEnd);
   await tx.membership.update({ where: { id: membership.id }, data: { currentPeriodEnd: newEnd } });
@@ -252,8 +255,9 @@ export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeRe
 
 /**
  * An admin approves a requested freeze before it starts. The stored status stays ACTIVE; the
- * period end and the covered periods of valid payments from the freeze start on move back by the
- * freeze length, and the membership is not usable inside the window.
+ * period end and the covered periods of valid payments from the freeze start on move later by the
+ * freeze's days, to the end of the shifted last day, and the membership is not usable inside the
+ * window.
  */
 export async function approveFreeze(input: ApproveFreezeInput): Promise<FreezeResult> {
   const { actorId, freezeId, ipHash } = decisionInput.parse(input);
@@ -270,7 +274,8 @@ export async function approveFreeze(input: ApproveFreezeInput): Promise<FreezeRe
       where: { id: freeze.id },
       data: { status: "APPROVED", decidedById: actorId, decidedAt: now },
     });
-    const periodShift = await shiftPaidTime(tx, membership, freeze.startsAt, freeze.endsAt.getTime() - freeze.startsAt.getTime());
+    const clock = await getGymClock(tx);
+    const periodShift = await shiftPaidDays(tx, membership, freeze.startsAt, freezeDays(freeze, clock.timeZone), clock);
     await audit(tx, {
       actorId,
       action: "membership_freeze.approved",
@@ -313,7 +318,8 @@ export async function rejectFreeze(input: RejectFreezeInput): Promise<FreezeResu
 
 /**
  * The owner or an admin cancels a requested or approved freeze before it starts. Cancelling an
- * approved freeze undoes its shift of the period end and the payment periods.
+ * approved freeze moves the period end and the payment periods back by the freeze's days, each to
+ * the end of its shifted last day under the current opening hours.
  */
 export async function cancelFreeze(input: CancelFreezeInput): Promise<FreezeResult> {
   const { actorId, freezeId, ipHash } = decisionInput.parse(input);
@@ -327,7 +333,8 @@ export async function cancelFreeze(input: CancelFreezeInput): Promise<FreezeResu
     let periodShift: PeriodShift | null = null;
     if (freeze.status === "APPROVED") {
       if (isEnded(membership) || isOverdue(membership, now)) throw new MembershipError("MEMBERSHIP_ENDED");
-      periodShift = await shiftPaidTime(tx, membership, freeze.startsAt, freeze.startsAt.getTime() - freeze.endsAt.getTime());
+      const clock = await getGymClock(tx);
+      periodShift = await shiftPaidDays(tx, membership, freeze.startsAt, -freezeDays(freeze, clock.timeZone), clock);
     }
 
     await tx.membershipFreeze.update({ where: { id: freeze.id }, data: { status: "CANCELLED" } });

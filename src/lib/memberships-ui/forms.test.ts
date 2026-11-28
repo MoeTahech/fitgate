@@ -3,7 +3,6 @@ import {
   extendFormSchema,
   freezeRequestFormSchema,
   inviteFormSchema,
-  localDaysBetween,
   parseForm,
   recordPaymentFormSchema,
   refundFormSchema,
@@ -100,11 +99,6 @@ describe("freezeRequestFormSchema", () => {
     for (const category of ["TRAVEL", "INJURY_OR_ILLNESS", "WORK", "OTHER"]) {
       expect(request("2026-12-04", "2026-12-10", category).success).toBe(true);
     }
-  });
-
-  it("counts calendar days across a leap day", () => {
-    expect(localDaysBetween({ year: 2028, month: 2, day: 28 }, { year: 2028, month: 3, day: 1 })).toBe(2);
-    expect(localDaysBetween({ year: 2027, month: 2, day: 28 }, { year: 2027, month: 3, day: 1 })).toBe(1);
   });
 });
 

@@ -23,11 +23,13 @@ const DAY = 24 * HOUR;
 
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
-const ONE_MONTH_LATER = new Date("2027-01-02T08:00:00.000Z");
-const TWO_MONTHS_LATER = new Date("2027-02-02T08:00:00.000Z");
-const THREE_MONTHS_LATER = new Date("2027-03-02T08:00:00.000Z");
-// 10:00 in Beirut after the March DST change (UTC+3).
-const SIX_MONTHS_LATER = new Date("2027-06-02T07:00:00.000Z");
+// Periods end at closing time (22:00) on their last day: UTC+2 until the March DST change, UTC+3 after.
+const ONE_MONTH_LATER = new Date("2027-01-02T20:00:00.000Z");
+const TWO_MONTHS_LATER = new Date("2027-02-02T20:00:00.000Z");
+const THREE_MONTHS_LATER = new Date("2027-03-02T20:00:00.000Z");
+// The three- and six-month ends after a 7-day freeze: closing time on the last day 7 days later.
+const THREE_MONTHS_LATER_PLUS_7 = new Date("2027-03-09T20:00:00.000Z");
+const SIX_MONTHS_LATER_PLUS_7 = new Date("2027-06-09T19:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 const REASON = "Recorded on the wrong member";
 
@@ -287,13 +289,13 @@ describe("voidPayment", () => {
     const { admin, member, membershipId, first, second } = await extendedMembership("WH-1", await createThreeMonthPlan());
     const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-10", lastDay: "2026-12-16", category: "OTHER" });
     await approveFreeze({ actorId: admin.id, freezeId: freeze.freezeId });
-    const shiftedBoundary = new Date(THREE_MONTHS_LATER.getTime() + 7 * DAY);
+    const shiftedBoundary = THREE_MONTHS_LATER_PLUS_7;
 
     const result = await voidIt(admin, second);
 
     expect(result.effect).toEqual({
       membership: "rolled_back",
-      previousEnd: new Date(SIX_MONTHS_LATER.getTime() + 7 * DAY),
+      previousEnd: SIX_MONTHS_LATER_PLUS_7,
       newEnd: shiftedBoundary,
       expired: false,
     });
@@ -312,7 +314,7 @@ describe("voidPayment", () => {
     await approveFreeze({ actorId: admin.id, freezeId: freeze.freezeId });
     expect(await getPayment(second)).toMatchObject({
       periodStart: THREE_MONTHS_LATER,
-      periodEnd: new Date(SIX_MONTHS_LATER.getTime() + 7 * DAY),
+      periodEnd: SIX_MONTHS_LATER_PLUS_7,
     });
 
     const result = await voidIt(admin, second);

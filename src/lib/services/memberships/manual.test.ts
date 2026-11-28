@@ -30,7 +30,8 @@ const DAY = 24 * HOUR;
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
 const CLOSING_TODAY = new Date("2026-12-02T20:00:00.000Z");
-const ONE_MONTH_LATER = new Date("2027-01-02T08:00:00.000Z");
+// A monthly period ends at closing time on Saturday 2 January 2027.
+const ONE_MONTH_LATER = new Date("2027-01-02T20:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
@@ -150,6 +151,19 @@ describe("createManualMembership", () => {
     for (const secret of ["WH-123", "Paid at the desk", member.email]) expect(serialized).not.toContain(secret);
   });
 
+  it("ends at the start of the next day when the gym is closed on the last day", async () => {
+    const { admin, member } = await people();
+    await db.openingHours.delete({ where: { weekday: 6 } });
+
+    const result = await record(admin, member, await createPlan());
+
+    // Sunday 3 January 2027, 00:00 in Beirut.
+    const endOfDay = new Date("2027-01-02T22:00:00.000Z");
+    expect(result.periodEnd).toEqual(endOfDay);
+    expect((await getMembership(result.membershipId)).currentPeriodEnd).toEqual(endOfDay);
+    expect((await db.payment.findUniqueOrThrow({ where: { id: result.paymentId } })).periodEnd).toEqual(endOfDay);
+  });
+
   it("stores a blank note and reference as null", async () => {
     const { admin, member } = await people();
     const result = await record(admin, member, await createPlan(), { reference: "  ", note: "" });
@@ -171,7 +185,7 @@ describe("createManualMembership", () => {
 
     const result = await record(admin, member, await createClassPackPlan());
 
-    expect(result).toMatchObject({ periodEnd: new Date("2027-01-31T08:00:00.000Z"), replaced: { action: "none" } });
+    expect(result).toMatchObject({ periodEnd: new Date("2027-01-31T20:00:00.000Z"), replaced: { action: "none" } });
     expect(await db.creditLedger.findMany()).toEqual([
       expect.objectContaining({
         membershipId: result.membershipId,
@@ -532,7 +546,7 @@ describe("extendManualMembership", () => {
     const { admin, member } = await people();
     const plan = await createPlan({ intervalMonths: 3, priceCents: 8100 });
     const created = await record(admin, member, plan);
-    const previousEnd = new Date("2027-03-02T08:00:00.000Z");
+    const previousEnd = new Date("2027-03-02T20:00:00.000Z");
     expect(created.periodEnd).toEqual(previousEnd);
 
     const later = at(40 * DAY);
@@ -541,8 +555,8 @@ describe("extendManualMembership", () => {
 
     const result = await extend(admin, created.membershipId, { method: "BANK_TRANSFER", reference: "BT-9", note: "Second quarter" });
 
-    // 10:00 in Beirut, which is on summer time (UTC+3) by June.
-    const newEnd = new Date("2027-06-02T07:00:00.000Z");
+    // Closing time (22:00) three months after the last day, on summer time (UTC+3) by June.
+    const newEnd = new Date("2027-06-02T19:00:00.000Z");
     expect(result).toEqual({ membershipId: created.membershipId, paymentId: expect.any(String), previousEnd, newEnd });
     expect(await getMembership(created.membershipId)).toMatchObject({
       startsAt: NOW,
@@ -577,6 +591,22 @@ describe("extendManualMembership", () => {
     expect(recorded.map((row) => row.targetId)).toEqual([created.paymentId, result.paymentId]);
     const serialized = JSON.stringify(await db.auditLog.findMany());
     for (const secret of ["BT-9", "Second quarter"]) expect(serialized).not.toContain(secret);
+  });
+
+  it("extends a midnight end from its last day, without skipping a day", async () => {
+    const { admin, member } = await people();
+    await db.openingHours.updateMany({ data: { closesAtMin: 1440 } });
+    const created = await record(admin, member, await createPlan());
+    // 3 January 00:00 in Beirut: the period covers 2 January.
+    expect(created.periodEnd).toEqual(new Date("2027-01-02T22:00:00.000Z"));
+
+    const result = await extend(admin, created.membershipId);
+
+    expect(result.newEnd).toEqual(new Date("2027-02-02T22:00:00.000Z"));
+    expect(await db.payment.findUniqueOrThrow({ where: { id: result.paymentId } })).toMatchObject({
+      periodStart: created.periodEnd,
+      periodEnd: result.newEnd,
+    });
   });
 
   it("rejects one-time plans, trials, and Stripe memberships with NOT_EXTENDABLE", async () => {

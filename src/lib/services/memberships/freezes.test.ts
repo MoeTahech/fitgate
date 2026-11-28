@@ -23,10 +23,15 @@ const DAY = 24 * HOUR;
 
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
-const THREE_MONTHS_LATER = new Date("2027-03-02T08:00:00.000Z");
-// 10:00 in Beirut after the March DST change (UTC+3).
-const SIX_MONTHS_LATER = new Date("2027-06-02T07:00:00.000Z");
-const NINE_MONTHS_LATER = new Date("2027-09-02T07:00:00.000Z");
+// Periods end at closing time (22:00) on their last day: UTC+2 in March, UTC+3 from the March
+// DST change on.
+const THREE_MONTHS_LATER = new Date("2027-03-02T20:00:00.000Z");
+const SIX_MONTHS_LATER = new Date("2027-06-02T19:00:00.000Z");
+const NINE_MONTHS_LATER = new Date("2027-09-02T19:00:00.000Z");
+// The same ends after a 7-day freeze: closing time on the last day 7 days later.
+const THREE_MONTHS_LATER_PLUS_7 = new Date("2027-03-09T20:00:00.000Z");
+const SIX_MONTHS_LATER_PLUS_7 = new Date("2027-06-09T19:00:00.000Z");
+const NINE_MONTHS_LATER_PLUS_7 = new Date("2027-09-09T19:00:00.000Z");
 // Local midnights in Beirut (UTC+2 in winter).
 const DEC_4 = new Date("2026-12-03T22:00:00.000Z");
 const DEC_10 = new Date("2026-12-09T22:00:00.000Z");
@@ -170,7 +175,7 @@ describe("requestFreeze", () => {
     });
   });
 
-  it("allows 30 days across the October DST change, which are 30 days 1 hour long", async () => {
+  it("allows 30 days across the October DST change, which are 30 days 1 hour long, and shifts the end 30 local days", async () => {
     // Friday 1 October 2027, 10:00 in Beirut (UTC+3); clocks go back to UTC+2 at midnight on 31 October.
     vi.setSystemTime(new Date("2027-10-01T07:00:00.000Z"));
     const { admin, member, membershipId } = await manualMembership();
@@ -180,7 +185,12 @@ describe("requestFreeze", () => {
 
     expect(freeze.startsAt).toEqual(new Date("2027-10-14T21:00:00.000Z"));
     expect(freeze.endsAt).toEqual(new Date("2027-11-13T22:00:00.000Z"));
-    expect((await approve(admin, freeze.freezeId)).periodShift).toEqual({ previousEnd: end, newEnd: plus(end, 30 * DAY + HOUR) });
+    // Closing time on 1 January 2028, then on 31 January.
+    expect(end).toEqual(new Date("2028-01-01T20:00:00.000Z"));
+    expect((await approve(admin, freeze.freezeId)).periodShift).toEqual({
+      previousEnd: end,
+      newEnd: new Date("2028-01-31T20:00:00.000Z"),
+    });
   });
 
   it("is only for the owner, on a running manual membership on a recurring base plan", async () => {
@@ -256,7 +266,7 @@ describe("requestFreeze", () => {
 });
 
 describe("approveFreeze", () => {
-  it("moves the period end and the later payment periods back by the freeze length, and blocks access in the window", async () => {
+  it("moves the period end and the later payment periods by the freeze's days to closing time, and blocks access in the window", async () => {
     const { admin, member, membershipId } = await manualMembership(1);
     const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-16");
     const later = at(HOUR);
@@ -264,13 +274,13 @@ describe("approveFreeze", () => {
 
     const result = await approve(admin, freezeId);
 
-    const shiftedEnd = plus(SIX_MONTHS_LATER, 7 * DAY);
+    const shiftedEnd = SIX_MONTHS_LATER_PLUS_7;
     expect(result).toMatchObject({ status: "APPROVED", periodShift: { previousEnd: SIX_MONTHS_LATER, newEnd: shiftedEnd } });
     expect(await getFreeze(freezeId)).toMatchObject({ status: "APPROVED", decidedById: admin.id, decidedAt: later });
     expect(await getMembership(membershipId)).toMatchObject({ status: "ACTIVE", currentPeriodStart: NOW, currentPeriodEnd: shiftedEnd });
     expect(await paymentPeriods(membershipId)).toEqual([
-      { periodStart: NOW, periodEnd: plus(THREE_MONTHS_LATER, 7 * DAY) },
-      { periodStart: plus(THREE_MONTHS_LATER, 7 * DAY), periodEnd: shiftedEnd },
+      { periodStart: NOW, periodEnd: THREE_MONTHS_LATER_PLUS_7 },
+      { periodStart: THREE_MONTHS_LATER_PLUS_7, periodEnd: shiftedEnd },
     ]);
     expect(await auditRows("membership_freeze.approved")).toEqual([
       expect.objectContaining({
@@ -292,7 +302,7 @@ describe("approveFreeze", () => {
     expect(effectiveStatus(membership, freezes, DEC_17)).toBe("ACTIVE");
   });
 
-  it("shifts by exactly the window on Beirut's DST-start day, which starts at 01:00 and lasts 23 hours", async () => {
+  it("shifts the end by one local day for Beirut's DST-start day, which starts at 01:00 and lasts 23 hours", async () => {
     // Wednesday 10 March 2027, 10:00 in Beirut (UTC+2); clocks jump from 00:00 to 01:00 on 28 March.
     vi.setSystemTime(new Date("2027-03-10T08:00:00.000Z"));
     const { admin, member, membershipId } = await manualMembership();
@@ -304,7 +314,12 @@ describe("approveFreeze", () => {
     expect(formatLocalTime(freeze.startsAt, "Asia/Beirut")).toBe("01:00");
     expect(freeze.endsAt.getTime() - freeze.startsAt.getTime()).toBe(23 * HOUR);
 
-    expect((await approve(admin, freeze.freezeId)).periodShift).toEqual({ previousEnd: end, newEnd: plus(end, 23 * HOUR) });
+    // Closing time on 10 June, then on 11 June (UTC+3).
+    expect(end).toEqual(new Date("2027-06-10T19:00:00.000Z"));
+    expect((await approve(admin, freeze.freezeId)).periodShift).toEqual({
+      previousEnd: end,
+      newEnd: new Date("2027-06-11T19:00:00.000Z"),
+    });
     expect(await usableAt(membershipId, plus(freeze.startsAt, -1))).toBe(true);
     expect(await usableAt(membershipId, freeze.startsAt)).toBe(false);
     expect(await usableAt(membershipId, freeze.endsAt)).toBe(true);
@@ -389,11 +404,11 @@ describe("cancelFreeze", () => {
     const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-16");
     await approve(admin, freezeId);
     await extendManualMembership({ actorId: admin.id, membershipId, method: "CASH" });
-    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(plus(NINE_MONTHS_LATER, 7 * DAY));
+    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(NINE_MONTHS_LATER_PLUS_7);
 
     const result = await cancelFreeze({ actorId: admin.id, freezeId, ipHash: "ip" });
 
-    expect(result.periodShift).toEqual({ previousEnd: plus(NINE_MONTHS_LATER, 7 * DAY), newEnd: NINE_MONTHS_LATER });
+    expect(result.periodShift).toEqual({ previousEnd: NINE_MONTHS_LATER_PLUS_7, newEnd: NINE_MONTHS_LATER });
     expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(NINE_MONTHS_LATER);
     expect(await paymentPeriods(membershipId)).toEqual([
       { periodStart: NOW, periodEnd: THREE_MONTHS_LATER },
@@ -409,11 +424,27 @@ describe("cancelFreeze", () => {
           membershipId,
           via: "admin",
           previousStatus: "APPROVED",
-          previousEnd: plus(NINE_MONTHS_LATER, 7 * DAY).toISOString(),
+          previousEnd: NINE_MONTHS_LATER_PLUS_7.toISOString(),
           newEnd: NINE_MONTHS_LATER.toISOString(),
         },
       }),
     ]);
+  });
+
+  it("uses the opening hours at cancel time, which may differ from the end before approval", async () => {
+    const { admin, member, membershipId } = await manualMembership();
+    const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-16");
+    await approve(admin, freezeId);
+    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(THREE_MONTHS_LATER_PLUS_7);
+    await db.openingHours.updateMany({ data: { closesAtMin: 23 * 60 } });
+
+    const result = await cancelFreeze({ actorId: member.id, freezeId, ipHash: "ip" });
+
+    // 23:00 on 2 March, not the 22:00 end recorded before the approval.
+    const restored = new Date("2027-03-02T21:00:00.000Z");
+    expect(result.periodShift).toEqual({ previousEnd: THREE_MONTHS_LATER_PLUS_7, newEnd: restored });
+    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(restored);
+    expect(await paymentPeriods(membershipId)).toEqual([{ periodStart: NOW, periodEnd: restored }]);
   });
 
   it("is only for the owner or an admin, before the freeze starts", async () => {
@@ -440,6 +471,6 @@ describe("cancelFreeze", () => {
     await expectMembershipError(cancel(owner), "FREEZE_STARTED");
     await expectMembershipError(cancel(admin), "FREEZE_STARTED");
     expect((await getFreeze(freezeId)).status).toBe("APPROVED");
-    expect((await getMembership(couples.membershipId)).currentPeriodEnd).toEqual(plus(THREE_MONTHS_LATER, 7 * DAY));
+    expect((await getMembership(couples.membershipId)).currentPeriodEnd).toEqual(THREE_MONTHS_LATER_PLUS_7);
   });
 });
