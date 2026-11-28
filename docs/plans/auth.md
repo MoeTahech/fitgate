@@ -130,7 +130,8 @@ Access rules:
 
 `src/proxy.ts`: cookie-presence redirect (`getSessionCookie`) for `/admin`,
 `/trainer`, `/account` to `/sign-in?next=...` (relative paths only). Never an
-authorization decision.
+authorization decision. (Unchanged by `docs/plans/admin-guard-flash.md`, which considered a
+database role check in Proxy for a `404` status and deferred it.)
 
 ## 4. Role changes and the last-admin rule
 

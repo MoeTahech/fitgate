@@ -67,7 +67,10 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Component tests (`.test.tsx`, Node environment, no DOM) render with `renderMarkup` from
   `tests/support/markup.ts` (`renderToStaticMarkup` + a small parser) and assert structure and
   attributes with `find`/`findAll`/`byTag`/`byAttr`/`textOf`/`classesOf`. Behaviour that needs
-  a browser (focus, events) is checked by hand.
+  a browser (focus, events) is checked by hand. Async server components: `renderMarkup` doesn't
+  wait (a pending one shows its `<Suspense>` fallback), so on a route tree it gives the
+  prerendered shell; `renderServerMarkup` awaits every boundary and rejects with the first error
+  React reports, e.g. a `notFound()`/`redirect()` digest (see `src/app/admin/layout.test.tsx`).
 - Global setup runs `prisma migrate deploy` against `TEST_DATABASE_URL` (creating
   the database if missing); workers get it as `DATABASE_URL`. Test files run
   sequentially and all tables are truncated before each file.
@@ -127,9 +130,19 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   never sends it.
 - Membership pages: member `/account/membership` and admin `/admin/members[/[userId]]`,
   `/admin/memberships[/[id]]`, `/admin/payments`. A page's data component sits in a sibling file
-  (`members-list.tsx`, …) because `page.tsx` may only export what Next allows. An admin one first
-  calls `requirePageUser(returnTo, "ADMIN")` (built in `createGuards`, re-exported by
-  `session.ts`), then a read model that checks the role again; `admin/layout.tsx` checks nothing.
+  (`members-list.tsx`, …) because `page.tsx` may only export what Next allows. `admin/layout.tsx`
+  gates the whole admin area: inside its `<Suspense>` (neutral `AdminAreaFallback`), `AdminArea`
+  (`admin-area.tsx`) awaits `requirePageUser(ADMIN_HOME, "ADMIN")` and only then renders the
+  sidebar and the page, so no admin markup (headings, `<main>`, skeletons) is in the prerendered
+  HTML shell. New admin pages get this from the layout. Accepted gaps (decision 10 in
+  `docs/plans/memberships-ui.md`): the `metadata` title, and the static headers in the list pages'
+  prefetch segments. An admin data component still first calls
+  `requirePageUser(returnTo, "ADMIN")` (built in `createGuards`, re-exported by `session.ts`;
+  keeps the exact sign-in return path), then a read model that checks the role again.
+  Non-admins get the not-found UI with status 200 + `noindex`: Cache Components sends the shell
+  with a 200 before any check, and a 404 status would need a DB session read in Proxy (deferred).
+  In dev, non-admin visits to admin pages show a "could not validate instant" overlay; expected,
+  because the layout calls `notFound()`.
 - Membership server actions: `actions.ts` beside the pages, each `(previous, formData) =>
   ActionResult` over `runMembershipAction` (`src/lib/membership-actions.ts`, server-only). It checks
   the actor (`audience: "admin"` means `requireRole("ADMIN")`), parses the FormData with Zod,
@@ -209,7 +222,7 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   filters, `ADMIN_NAV`; add new sections there; `exact` marks an item active only on its own
   path, e.g. `/account` vs `/account/membership`) and link styles. `SiteHeader` (near-black bar,
   user part behind `<Suspense>` via `getCurrentUser()`), `MobileNav` (Sheet below `md`, includes
-  admin sections for admins), `AdminNav` (sidebar from `md`, used by `src/app/admin/layout.tsx`;
+  admin sections for admins), `AdminNav` (sidebar from `md`, rendered by `AdminArea` in `src/app/admin/admin-area.tsx`;
   admin pages render their own `<main>`). `NavLinks` reads `usePathname`, which suspends under
   dynamic params: always wrap it in `<Suspense fallback={<NavLinksFallback …/>}>`.
 
