@@ -212,6 +212,14 @@ Claude never pushes. Steps 1-3 end with "ready to push", and the owner pushes.
   `CI passed` fails. Claude commits them; the owner pushes and opens the draft PR.
 - Step 4: the Playwright MCP server shows connected in Claude Code on Windows.
 
+### Verification results
+
+Negative checks ran in PR #11 (closed, branch deleted):
+- Type error: `tsc` failed with TS2322 in `src/lib/money.ts`, so `check` failed.
+- Schema change without a migration: the drift check failed with exit 2 and printed
+  `ALTER TABLE gym_settings ADD COLUMN tagline`.
+- `CI passed` went red in both cases.
+
 ## Follow-ups (not in this PR)
 
 - Dependabot for GitHub Actions (`.github/dependabot.yml`, `package-ecosystem: github-actions`)

@@ -168,5 +168,22 @@ npm test
    tests together on the feature branch (conventional message, e.g.
    `feat: add memberships migration`).
 
+CI repeats steps 5 and 7 on every PR: `prisma migrate deploy` on an empty scratch
+database (so the whole chain, raw SQL included, must apply from nothing), then the drift
+check with `--exit-code` (a non-empty diff fails the job), then the seed. To check that
+before pushing, point both URLs at a scratch database (an env var already set wins over
+`.env`) and clear them afterwards:
+
+```powershell
+$env:DATABASE_URL = "postgresql://<user>:<password>@localhost:5433/fitgate_scratch"
+$env:DIRECT_URL = $env:DATABASE_URL
+npx prisma migrate deploy
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
+npm run db:seed
+Remove-Item Env:DATABASE_URL, Env:DIRECT_URL
+```
+
+Dropping `fitgate_scratch` afterwards is destructive; ask first.
+
 Production (Neon, PG 17) applies migrations with `npm run db:deploy`, which uses
 `DIRECT_URL`.

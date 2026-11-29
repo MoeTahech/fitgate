@@ -478,7 +478,8 @@ indexes live as raw SQL in the migrations.
 - Deployed on Vercel + Neon, with a seeded demo account per role.
 - Tests for booking/capacity (including concurrency), waitlist promotion,
   credits, access rules, and webhook handling.
-- CI on GitHub Actions: lint, type check, tests on every PR.
+- CI on GitHub Actions on every PR to `main`: type check, lint, build, migrations applied to an
+  empty database, the schema drift check, the seed, and the tests (with Postgres and Redis).
 - Input validated with Zod; rate limiting on auth and check-in endpoints.
   Auth limits (sliding window, Redis with an in-memory fallback): sign-in
   5 / 15 min per IP + email and 20 / 15 min per IP; sign-up 5 / hour per IP;
@@ -511,7 +512,9 @@ until Stripe arrives (2b).
 ### Going live (before online payments) — current milestone
 In this order:
 1. **CI** on GitHub Actions: type check, lint, tests with Postgres and Redis, build,
-   and the migration drift check. Moved up from the old milestone 5.
+   and the migration drift check. Moved up from the old milestone 5. Done (plan in
+   `docs/plans/ci.md`); requiring the `CI passed` check in branch protection is the owner's
+   setting in GitHub.
 2. **App name** in one `APP_NAME` constant, also used as the email sender name.
 3. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
    IP from Vercel instead of the first `x-forwarded-for` value, and recheck `npm audit`.
