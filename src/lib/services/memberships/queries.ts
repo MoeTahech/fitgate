@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import type {
   CreditReason,
+  FreezeCategory,
   FreezeStatus,
   InviteStatus,
   MemberRole,
@@ -9,6 +10,7 @@ import type {
   MembershipStatus,
   PaymentMethod,
   PaymentStatus,
+  Plan,
   Prisma,
   TrialKind,
 } from "@/generated/prisma/client";
@@ -16,19 +18,22 @@ import type { AppRole } from "@/lib/auth/constants";
 import { requireRole, requireUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { userListQuery } from "@/lib/services/users";
-import { addDaysZoned, startOfZonedDay, zonedParts } from "@/lib/time";
+import { addDaysZoned, localDateOf, startOfZonedDay, zonedParts } from "@/lib/time";
 import { correctionOptions, LATEST_VALID_PAYMENT_ORDER, type CorrectionOptions } from "./corrections";
 import { FREEZE_LEAD_DAYS } from "./freezes";
 import { getGymClock, VALID_PAYMENT_STATUSES } from "./internal";
 import {
   computePeriod,
   effectiveStatus,
+  extendPeriod,
+  freezeDaysLeft,
   freezeDisplayStatus,
   isCalendarDayPlan,
   isEnded,
   isOverdue,
   isUsableAt,
   openBaseReplacement,
+  partnerAvailableFrom,
   remainingUsableDays,
   type FreezeWindow,
   type GymClock,
@@ -154,8 +159,7 @@ export type ExtensionPreview = { priceCents: number; currency: string; newEnd: D
 /** What `extendManualMembership` would charge and the end it would set, or null when it can't extend. */
 function extensionPreview(m: StatefulMembership, clock: GymClock, now: Date): ExtensionPreview | null {
   if (m.source !== "MANUAL" || m.plan.billing !== "RECURRING" || !isRunning(m, now)) return null;
-  const period = computePeriod(m.plan, m.currentPeriodEnd, clock);
-  return period ? { priceCents: m.plan.priceCents, currency: m.plan.currency, newEnd: period.end } : null;
+  return { priceCents: m.plan.priceCents, currency: m.plan.currency, newEnd: extendPeriod(m.plan, m.currentPeriodEnd, clock).end };
 }
 
 // ─── Effective-status filters (SQL twins of the rules) ───────────────────────
@@ -201,7 +205,31 @@ function expiringWhere(now: Date): Prisma.MembershipWhereInput {
 
 // ─── Member: own memberships ─────────────────────────────────────────────────
 
-export type MyFreeze = { id: string; status: FreezeStatus; startsAt: Date; endsAt: Date; reason: string | null };
+export type MyFreeze = {
+  id: string;
+  status: FreezeStatus;
+  startsAt: Date;
+  endsAt: Date;
+  /** The owner's reason category; null for a partner. */
+  category: FreezeCategory | null;
+  /** The admin's rejection text; null for a partner. */
+  reason: string | null;
+};
+
+/**
+ * Whether the owner can request a freeze (owner of a running manual membership on a recurring base
+ * plan only):
+ * - `available`: from `earliestStart`, with `daysLeft` of the plan's `capDays` for a freeze ending
+ *   on that day (decision 8: a lower bound; a later freeze can have more, never fewer). One freeze
+ *   still lasts at most `MAX_FREEZE_DAYS`;
+ * - `not_on_plan`: the plan's cap is 0;
+ * - `no_days_left`: the cap is used up for a freeze ending on the earliest start day.
+ * Null when no freeze can be requested now (another one is open, or the period ends too soon).
+ */
+export type FreezeRequestState =
+  | { state: "available"; earliestStart: Date; daysLeft: number; capDays: number }
+  | { state: "not_on_plan" }
+  | { state: "no_days_left"; capDays: number };
 
 export type MyMembership = MembershipStanding & {
   id: string;
@@ -221,9 +249,16 @@ export type MyMembership = MembershipStanding & {
   pendingInvite: { id: string; email: string; createdAt: Date; expiresAt: Date } | null;
   /** All freezes for the owner; for a partner only the approved ones, which affect their access. */
   freezes: MyFreeze[];
-  /** Owner only: set when a freeze can be requested, with the earliest start allowed. */
-  freezeRequest: { earliestStart: Date } | null;
-  /** Owner only: a partner can be invited (running, usable, shared plan, free seat). */
+  /** Owner only: whether a freeze can be requested, and the plan's cap. */
+  freezeRequest: FreezeRequestState | null;
+  /**
+   * Owner of a running shared membership only: while the partner cooldown runs and ends before the
+   * current period does, the start of the local day a new partner can join from; null otherwise.
+   */
+  partnerAvailableFrom: Date | null;
+  /** Owner of a running shared membership only: the partner cooldown runs until the period ends or later. */
+  partnerCooldownOutlastsPeriod: boolean;
+  /** Owner only: a partner can be invited (running, usable, shared plan, free seat, no cooldown). */
   canInvite: boolean;
 };
 
@@ -239,6 +274,8 @@ export type MyPayment = {
   periodStart: Date | null;
   periodEnd: Date | null;
   paidAt: Date | null;
+  /** The membership's current period start, which tells an extension from the first payment. */
+  membershipPeriodStart: Date | null;
 };
 
 export type MyMembershipsView = {
@@ -261,6 +298,40 @@ function isOpenFreeze(f: FreezeWindow, now: Date): boolean {
   return status === "REQUESTED" || status === "APPROVED";
 }
 
+type FreezableMembership = StatefulMembership & {
+  plan: Pick<Plan, "maxFreezeDaysPerYear">;
+  freezes: readonly FreezeWindow[];
+};
+
+/** What the owner can do about a freeze now (`FreezeRequestState`); null for anyone else. */
+function freezeRequestState(m: FreezableMembership, canAct: boolean, now: Date, timeZone: string): FreezeRequestState | null {
+  if (!canAct || m.source !== "MANUAL" || m.status !== "ACTIVE" || m.plan.type !== "BASE" || m.plan.billing !== "RECURRING") {
+    return null;
+  }
+  const capDays = m.plan.maxFreezeDaysPerYear;
+  if (capDays === 0) return { state: "not_on_plan" };
+
+  const earliestStart = earliestFreezeStart(now, timeZone);
+  if (earliestStart.getTime() >= m.currentPeriodEnd.getTime() || m.freezes.some((f) => isOpenFreeze(f, now))) return null;
+  const left = freezeDaysLeft({ capDays, freezes: m.freezes, lastDay: localDateOf(earliestStart, timeZone), timeZone });
+  if (left === 0) return { state: "no_days_left", capDays };
+  return { state: "available", earliestStart, daysLeft: left, capDays };
+}
+
+/** When the last partner seat on each of the memberships ended, for the partner cooldown. */
+async function lastPartnerSeatEnds(membershipIds: readonly string[]): Promise<(membershipId: string) => Date | null> {
+  const rows =
+    membershipIds.length === 0
+      ? []
+      : await db.membershipMember.groupBy({
+          by: ["membershipId"],
+          where: { membershipId: { in: [...membershipIds] }, role: "PARTNER", endedAt: { not: null } },
+          _max: { endedAt: true },
+        });
+  const byId = new Map(rows.map((row) => [row.membershipId, row._max.endedAt]));
+  return (membershipId) => byId.get(membershipId) ?? null;
+}
+
 /**
  * The signed-in person's memberships: only those they hold or held a seat on. Owners see their
  * partner, pending invite, freezes, and payments; partners see the owner's name and the approved
@@ -281,10 +352,11 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
         membership: {
           select: {
             ...membershipStateSelect,
+            plan: { select: { ...planSummarySelect, maxFreezeDaysPerYear: true } },
             owner: { select: { name: true } },
             freezes: {
               orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-              select: { id: true, reason: true, ...freezeWindowSelect },
+              select: { id: true, category: true, reason: true, ...freezeWindowSelect },
             },
             members: {
               where: { role: "PARTNER", endedAt: null },
@@ -317,7 +389,7 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
         periodStart: true,
         periodEnd: true,
         paidAt: true,
-        membership: { select: { plan: { select: { name: true } } } },
+        membership: { select: { currentPeriodStart: true, plan: { select: { name: true } } } },
       },
     }),
     getGymClock(db),
@@ -326,6 +398,9 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
   // A partner who left and rejoined has several seats on one membership; the newest one counts.
   const latestSeats = seats.filter((seat, index) => seats.findIndex((s) => s.membership.id === seat.membership.id) === index);
   const balanceOf = await creditBalances(latestSeats.map((seat) => seat.membership));
+  const ownsRunningShared = (seat: (typeof latestSeats)[number]) =>
+    seat.membership.ownerId === user.id && seat.endedAt === null && isRunning(seat.membership, now) && seat.membership.plan.maxMembers >= 2;
+  const lastPartnerEnd = await lastPartnerSeatEnds(latestSeats.filter(ownsRunningShared).map((seat) => seat.membership.id));
 
   const current: MyMembership[] = [];
   const past: MyMembership[] = [];
@@ -335,18 +410,10 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
     const seatOpen = seat.endedAt === null;
     const state = standing(m, m.freezes, now);
     const running = isRunning(m, now);
-
-    const earliestStart = earliestFreezeStart(now, clock.timeZone);
-    const freezable =
-      isOwner &&
-      seatOpen &&
-      running &&
-      m.source === "MANUAL" &&
-      m.status === "ACTIVE" &&
-      m.plan.type === "BASE" &&
-      m.plan.billing === "RECURRING" &&
-      earliestStart.getTime() < m.currentPeriodEnd.getTime() &&
-      !m.freezes.some((f) => isOpenFreeze(f, now));
+    const partnerEndedAt = ownsRunningShared(seat) ? lastPartnerEnd(m.id) : null;
+    const availableFrom = partnerEndedAt ? partnerAvailableFrom(partnerEndedAt, clock.timeZone) : null;
+    const partnerCooldownUntil = availableFrom !== null && now.getTime() < availableFrom.getTime() ? availableFrom : null;
+    const cooldownOutlastsPeriod = partnerCooldownUntil !== null && partnerCooldownUntil.getTime() >= m.currentPeriodEnd.getTime();
 
     const view: MyMembership = {
       id: m.id,
@@ -364,9 +431,25 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
       pendingInvite: isOwner && running ? (m.invites[0] ?? null) : null,
       freezes: m.freezes
         .filter((f) => isOwner || FREEZES_IN_EFFECT.includes(f.status))
-        .map((f) => ({ id: f.id, status: freezeDisplayStatus(f, now), startsAt: f.startsAt, endsAt: f.endsAt, reason: isOwner ? f.reason : null })),
-      freezeRequest: freezable ? { earliestStart } : null,
-      canInvite: isOwner && seatOpen && running && state.usable && m.plan.maxMembers >= 2 && m._count.members < m.plan.maxMembers,
+        .map((f) => ({
+          id: f.id,
+          status: freezeDisplayStatus(f, now),
+          startsAt: f.startsAt,
+          endsAt: f.endsAt,
+          category: isOwner ? f.category : null,
+          reason: isOwner ? f.reason : null,
+        })),
+      freezeRequest: freezeRequestState(m, isOwner && seatOpen && running, now, clock.timeZone),
+      partnerAvailableFrom: partnerCooldownUntil !== null && !cooldownOutlastsPeriod ? partnerCooldownUntil : null,
+      partnerCooldownOutlastsPeriod: cooldownOutlastsPeriod,
+      canInvite:
+        isOwner &&
+        seatOpen &&
+        running &&
+        state.usable &&
+        m.plan.maxMembers >= 2 &&
+        m._count.members < m.plan.maxMembers &&
+        partnerCooldownUntil === null,
     };
     (seatOpen && running ? current : past).push(view);
   }
@@ -375,7 +458,11 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
     timeZone: clock.timeZone,
     current,
     past,
-    payments: payments.map(({ membership, ...payment }) => ({ ...payment, planName: membership?.plan.name ?? null })),
+    payments: payments.map(({ membership, ...payment }) => ({
+      ...payment,
+      planName: membership?.plan.name ?? null,
+      membershipPeriodStart: membership?.currentPeriodStart ?? null,
+    })),
   };
 }
 
@@ -787,6 +874,7 @@ export type PendingFreeze = {
   planName: string;
   startsAt: Date;
   endsAt: Date;
+  category: FreezeCategory;
   requestedAt: Date;
   currentPeriodEnd: Date;
 };
@@ -809,6 +897,7 @@ export async function listPendingFreezes(): Promise<{ freezes: PendingFreeze[]; 
         membershipId: true,
         startsAt: true,
         endsAt: true,
+        category: true,
         createdAt: true,
         membership: {
           select: { currentPeriodEnd: true, owner: { select: { id: true, name: true } }, plan: { select: { name: true } } },
@@ -870,6 +959,7 @@ export type MembershipDetailFreeze = {
   status: FreezeStatus;
   startsAt: Date;
   endsAt: Date;
+  category: FreezeCategory;
   requestedAt: Date;
   requestedByName: string;
   decidedAt: Date | null;
@@ -986,6 +1076,7 @@ export async function getMembershipDetail(membershipId: string): Promise<Members
       status: true,
       startsAt: true,
       endsAt: true,
+      category: true,
       createdAt: true,
       decidedAt: true,
       reason: true,

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { InviteStatus, Prisma, TrialKind } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
@@ -103,6 +103,37 @@ describe("plans trial shape", () => {
     await expect(createPlan({ ...gymTrial, active: false })).resolves.toBeDefined();
     await expect(createPlan(classTrial)).resolves.toBeDefined();
     await expect(createPlan(classTrial)).rejects.toThrow(/Unique constraint failed/);
+  });
+});
+
+describe("plans freeze cap", () => {
+  const dayPass = { ...oneTime, durationMode: "CALENDAR_DAYS" } satisfies Partial<Prisma.PlanUncheckedCreateInput>;
+  const classPack = {
+    ...oneTime,
+    type: "ADDON",
+    openAccess: false,
+    classAccess: "CREDITS",
+    credits: 10,
+    durationMode: "ROLLING",
+    durationDays: 60,
+  } satisfies Partial<Prisma.PlanUncheckedCreateInput>;
+  const recurringAddon = { type: "ADDON", openAccess: false, classAccess: "UNLIMITED" } satisfies Partial<Prisma.PlanUncheckedCreateInput>;
+
+  it("allows 0 to 60 freeze days on a recurring base plan", async () => {
+    await expect(createPlan({ intervalMonths: 3, maxFreezeDaysPerYear: -1 })).rejects.toThrow(/plans_max_freeze_days_check/);
+    await expect(createPlan({ intervalMonths: 12, maxFreezeDaysPerYear: 61 })).rejects.toThrow(/plans_max_freeze_days_check/);
+    await expect(createPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 0 })).resolves.toBeDefined();
+    await expect(createPlan({ intervalMonths: 12, maxFreezeDaysPerYear: 60 })).resolves.toBeDefined();
+    await expect(createPlan()).resolves.toMatchObject({ maxFreezeDaysPerYear: 0 });
+  });
+
+  it.each<[string, Partial<Prisma.PlanUncheckedCreateInput>]>([
+    ["a one-time base plan (Day Pass shape)", dayPass],
+    ["a one-time add-on (Class Pack shape)", classPack],
+    ["a recurring add-on", recurringAddon],
+  ])("allows no freeze days on %s", async (_label, shape) => {
+    await expect(createPlan({ ...shape, maxFreezeDaysPerYear: 30 })).rejects.toThrow(/plans_max_freeze_days_check/);
+    await expect(createPlan({ ...shape, maxFreezeDaysPerYear: 0 })).resolves.toBeDefined();
   });
 });
 
@@ -236,5 +267,19 @@ describe("membership_freezes", () => {
 
     await expect(insertFreeze(startsAt, endsAt)).resolves.toBeDefined();
     await expect(insertFreeze(startsAt, new Date(endsAt.getTime() + 1))).rejects.toThrow(/membership_freezes_range_check/);
+  });
+
+  it("requires a reason category", async () => {
+    const owner = await createUser();
+    const membership = await createMembership(owner.id, (await createPlan()).id);
+    const startsAt = new Date("2027-10-14T21:00:00.000Z");
+    const endsAt = new Date("2027-10-21T21:00:00.000Z");
+    const insert = (category: string | null) => db.$executeRaw`
+      INSERT INTO membership_freezes (id, membership_id, requested_by_id, starts_at, ends_at, status, category, created_at)
+      VALUES (${randomUUID()}::uuid, ${membership.id}::uuid, ${owner.id}, ${startsAt}, ${endsAt}, 'REQUESTED',
+              ${category}::freeze_category, ${startsAt})`;
+
+    await expect(insert(null)).rejects.toThrow(/null value in column "category"/);
+    await expect(insert("TRAVEL")).resolves.toBe(1);
   });
 });

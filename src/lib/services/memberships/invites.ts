@@ -7,7 +7,14 @@ import { db } from "@/lib/db";
 import { membershipInviteEmail, sendEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { audit } from "@/lib/services/audit";
-import { MembershipError, toMembershipError, type MembershipErrorCode } from "./errors";
+import { isoDate, localDateOf } from "@/lib/time";
+import {
+  MembershipError,
+  toMembershipError,
+  type MembershipErrorCode,
+  type MembershipErrorDetails,
+  type PartnerCooldownDetails,
+} from "./errors";
 import {
   approvedFreezes,
   authorizeOwnerOrAdmin,
@@ -15,6 +22,7 @@ import {
   DEFAULT_TIME_ZONE,
   endIfOverdue,
   endOverdueMemberships,
+  getGymClock,
   lockMembership,
   lockUsers,
   openBaseSeat,
@@ -23,8 +31,10 @@ import {
   type LockedUser,
   type Tx,
 } from "./internal";
-import { isEnded, isOverdue, isUsableAt } from "./rules";
+import { isEnded, isOverdue, isUsableAt, partnerAvailableFrom } from "./rules";
 import { ipHashSchema, userIdSchema } from "./schemas";
+
+export { PARTNER_CHANGE_COOLDOWN_DAYS } from "./rules";
 
 export const MEMBERSHIP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -99,7 +109,26 @@ async function endSeat(tx: Tx, seat: Pick<MembershipMember, "id" | "joinedAt">, 
   await tx.membershipMember.update({ where: { id: seat.id }, data: { endedAt } });
 }
 
-/** A membership can take an invite while it is running and usable, on a shared plan, with a free seat. */
+/**
+ * The partner cooldown still running on a membership (decision 1), or null: a new partner can join
+ * from the start of the local day `PARTNER_CHANGE_COOLDOWN_DAYS` after its last partner seat
+ * ended. The caller holds the membership lock, so no seat can end in between.
+ */
+async function partnerCooldown(tx: Tx, membershipId: string, now: Date): Promise<PartnerCooldownDetails | null> {
+  const { _max } = await tx.membershipMember.aggregate({
+    where: { membershipId, role: "PARTNER", endedAt: { not: null } },
+    _max: { endedAt: true },
+  });
+  if (!_max.endedAt) return null;
+  const { timeZone } = await getGymClock(tx);
+  const availableFrom = partnerAvailableFrom(_max.endedAt, timeZone);
+  return now.getTime() < availableFrom.getTime() ? { availableFrom: isoDate(localDateOf(availableFrom, timeZone)) } : null;
+}
+
+/**
+ * A membership can take an invite while it is running and usable, on a shared plan, with a free
+ * seat, and outside the partner cooldown.
+ */
 async function assertInvitable(tx: Tx, membership: LockedMembership, now: Date): Promise<void> {
   if (isEnded(membership) || isOverdue(membership, now)) throw new MembershipError("MEMBERSHIP_ENDED");
   if (membership.plan.maxMembers < 2) throw new MembershipError("NOT_COUPLES_PLAN");
@@ -107,6 +136,8 @@ async function assertInvitable(tx: Tx, membership: LockedMembership, now: Date):
     throw new MembershipError("MEMBERSHIP_NOT_USABLE");
   }
   if ((await openSeatCount(tx, membership.id)) >= membership.plan.maxMembers) throw new MembershipError("NO_FREE_SEAT");
+  const cooldown = await partnerCooldown(tx, membership.id, now);
+  if (cooldown) throw new MembershipError("PARTNER_COOLDOWN", cooldown);
 }
 
 type IssueInput = {
@@ -187,7 +218,7 @@ async function issueInvite(tx: Tx, input: IssueInput): Promise<IssuedMembershipI
 
 /**
  * The owner invites a partner by email onto a running, usable membership on a shared plan with a
- * free seat. A previous pending invite is revoked. The response never depends on the email's
+ * free seat, outside the partner cooldown (`PARTNER_COOLDOWN`). A previous pending invite is revoked. The response never depends on the email's
  * account or seats. Counts toward `membershipInvite` (with resends), checked before the
  * transaction. Send the email with `sendMembershipInvite` after this returns.
  */
@@ -267,12 +298,15 @@ export async function revokeMembershipInvite(input: MembershipInviteActionInput)
   });
 }
 
-type AcceptOutcome = { ok: true; result: AcceptMembershipInviteResult } | { ok: false; code: MembershipErrorCode };
+type AcceptOutcome =
+  | { ok: true; result: AcceptMembershipInviteResult }
+  | { ok: false; code: MembershipErrorCode; details?: MembershipErrorDetails };
 
 /**
  * The invited person joins the membership with a PARTNER seat. The invite must be pending and
  * unexpired, and the accepter's verified email must match it. Runs overdue cleanup for the
- * accepter first; an overdue membership is ended and the accept fails. Then a seat must be free
+ * accepter first; an overdue membership is ended and the accept fails. Then a seat must be free,
+ * the membership's partner cooldown must be over (`PARTNER_COOLDOWN`; the invite stays pending),
  * and the accepter must not hold a base seat (`HAS_ACTIVE_BASE`). Failures that record a change
  * (an invite found expired, an overdue membership ended) commit it before throwing.
  */
@@ -284,7 +318,7 @@ export async function acceptMembershipInvite(input: AcceptMembershipInviteInput)
   let outcome: AcceptOutcome;
   try {
     outcome = await db.$transaction(async (tx): Promise<AcceptOutcome> => {
-      const fail = (code: MembershipErrorCode): AcceptOutcome => ({ ok: false, code });
+      const fail = (code: MembershipErrorCode, details?: MembershipErrorDetails): AcceptOutcome => ({ ok: false, code, details });
 
       const user = requireActiveUser(await lockUsers(tx, [userId]), userId);
       const target = await tx.membershipInvite.findUnique({
@@ -310,6 +344,8 @@ export async function acceptMembershipInvite(input: AcceptMembershipInviteInput)
 
       if (isEnded(membership) || (await endIfOverdue(tx, membership, now, "invite_accept"))) return fail("MEMBERSHIP_ENDED");
       if ((await openSeatCount(tx, membership.id)) >= membership.plan.maxMembers) return fail("NO_FREE_SEAT");
+      const cooldown = await partnerCooldown(tx, membership.id, now);
+      if (cooldown) return fail("PARTNER_COOLDOWN", cooldown);
       if (membership.plan.type === "BASE" && (await openBaseSeat(tx, user.id))) return fail("HAS_ACTIVE_BASE");
 
       const seat = await tx.membershipMember.create({
@@ -345,7 +381,7 @@ export async function acceptMembershipInvite(input: AcceptMembershipInviteInput)
     throw toMembershipError(error);
   }
 
-  if (!outcome.ok) throw new MembershipError(outcome.code);
+  if (!outcome.ok) throw new MembershipError(outcome.code, outcome.details);
   return outcome.result;
 }
 

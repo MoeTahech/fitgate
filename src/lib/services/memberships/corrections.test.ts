@@ -8,6 +8,7 @@ import {
   createMembershipInvite,
   createOwnedMembership,
   createPlan,
+  createThreeMonthPlan,
   createSeat,
   createUser,
 } from "../../../../tests/support/factories";
@@ -22,8 +23,13 @@ const DAY = 24 * HOUR;
 
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
-const ONE_MONTH_LATER = new Date("2027-01-02T08:00:00.000Z");
-const TWO_MONTHS_LATER = new Date("2027-02-02T08:00:00.000Z");
+// Periods end at closing time (22:00) on their last day: UTC+2 until the March DST change, UTC+3 after.
+const ONE_MONTH_LATER = new Date("2027-01-02T20:00:00.000Z");
+const TWO_MONTHS_LATER = new Date("2027-02-02T20:00:00.000Z");
+const THREE_MONTHS_LATER = new Date("2027-03-02T20:00:00.000Z");
+// The three- and six-month ends after a 7-day freeze: closing time on the last day 7 days later.
+const THREE_MONTHS_LATER_PLUS_7 = new Date("2027-03-09T20:00:00.000Z");
+const SIX_MONTHS_LATER_PLUS_7 = new Date("2027-06-09T19:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 const REASON = "Recorded on the wrong member";
 
@@ -51,11 +57,14 @@ function refund(admin: { id: string }, paymentId: string, amountCents: number, o
   return refundPayment({ actorId: admin.id, paymentId, amountCents, reason: REASON, ipHash: "ip", ...overrides });
 }
 
-/** A member on a recurring plan, paid in cash for one month and extended by another (by Whish, with `reference`). */
-async function extendedMembership(reference = "WH-1") {
+/**
+ * A member on a recurring plan (monthly by default), paid in cash for one period and extended by
+ * another (by Whish, with `reference`).
+ */
+async function extendedMembership(reference = "WH-1", plan?: { id: string }) {
   const admin = await createUser({ role: "ADMIN" });
   const member = await createUser();
-  const plan = await createPlan({ priceCents: 3000 });
+  plan ??= await createPlan({ priceCents: 3000 });
   const created = await createManualMembership({ actorId: admin.id, userId: member.id, planId: plan.id, method: "CASH" });
   const extension = await extendManualMembership({ actorId: admin.id, membershipId: created.membershipId, method: "WHISH", reference });
   return { admin, member, membershipId: created.membershipId, first: created.paymentId, second: extension.paymentId };
@@ -275,18 +284,18 @@ describe("voidPayment", () => {
     ]);
   });
 
-  it("rolls back to the shifted boundary after an approved freeze, keeping the frozen days off the paid month", async () => {
-    // Freeze 10-16 Dec (7 local days) falls in the first paid month, so approval moves the second payment's period.
-    const { admin, member, membershipId, first, second } = await extendedMembership();
-    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-10", lastDay: "2026-12-16" });
+  it("rolls back to the shifted boundary after an approved freeze, keeping the frozen days off the paid period", async () => {
+    // Freeze 10-16 Dec (7 local days) falls in the first paid period, so approval moves the second payment's period.
+    const { admin, member, membershipId, first, second } = await extendedMembership("WH-1", await createThreeMonthPlan());
+    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-10", lastDay: "2026-12-16", category: "OTHER" });
     await approveFreeze({ actorId: admin.id, freezeId: freeze.freezeId });
-    const shiftedBoundary = new Date(ONE_MONTH_LATER.getTime() + 7 * DAY);
+    const shiftedBoundary = THREE_MONTHS_LATER_PLUS_7;
 
     const result = await voidIt(admin, second);
 
     expect(result.effect).toEqual({
       membership: "rolled_back",
-      previousEnd: new Date(TWO_MONTHS_LATER.getTime() + 7 * DAY),
+      previousEnd: SIX_MONTHS_LATER_PLUS_7,
       newEnd: shiftedBoundary,
       expired: false,
     });
@@ -295,23 +304,23 @@ describe("voidPayment", () => {
     expect(await getPayment(first)).toMatchObject({ periodStart: NOW, periodEnd: shiftedBoundary });
     expect((await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.freezeId } })).status).toBe("APPROVED");
     const freezes = await db.membershipFreeze.findMany({ where: { membershipId } });
-    expect(remainingUsableMs(membership, freezes, NOW)).toBe(ONE_MONTH_LATER.getTime() - NOW.getTime());
+    expect(remainingUsableMs(membership, freezes, NOW)).toBe(THREE_MONTHS_LATER.getTime() - NOW.getTime());
   });
 
   it("rolls back past an approved freeze in the voided period and cancels the freeze", async () => {
-    // Freeze 10-16 Jan falls in the second paid month: approval moves only that period's end.
-    const { admin, member, membershipId, second } = await extendedMembership();
-    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2027-01-10", lastDay: "2027-01-16" });
+    // Freeze 10-16 Mar falls in the second paid period: approval moves only that period's end.
+    const { admin, member, membershipId, second } = await extendedMembership("WH-1", await createThreeMonthPlan());
+    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2027-03-10", lastDay: "2027-03-16", category: "OTHER" });
     await approveFreeze({ actorId: admin.id, freezeId: freeze.freezeId });
     expect(await getPayment(second)).toMatchObject({
-      periodStart: ONE_MONTH_LATER,
-      periodEnd: new Date(TWO_MONTHS_LATER.getTime() + 7 * DAY),
+      periodStart: THREE_MONTHS_LATER,
+      periodEnd: SIX_MONTHS_LATER_PLUS_7,
     });
 
     const result = await voidIt(admin, second);
 
-    expect(result.effect).toMatchObject({ membership: "rolled_back", newEnd: ONE_MONTH_LATER, expired: false });
-    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(ONE_MONTH_LATER);
+    expect(result.effect).toMatchObject({ membership: "rolled_back", newEnd: THREE_MONTHS_LATER, expired: false });
+    expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(THREE_MONTHS_LATER);
     expect((await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.freezeId } })).status).toBe("CANCELLED");
     expect(await auditRows("membership_freeze.cancelled")).toEqual([
       expect.objectContaining({ targetId: freeze.freezeId, details: { via: "period_rolled_back" } }),
@@ -319,16 +328,16 @@ describe("voidPayment", () => {
   });
 
   it("completes a running freeze when the rollback expires the membership, instead of cancelling it", async () => {
-    // Freeze 10-16 Jan falls in the second paid month; on 12 Jan it is running when that payment is voided.
-    const { admin, member, membershipId, second } = await extendedMembership();
-    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2027-01-10", lastDay: "2027-01-16" });
+    // Freeze 10-16 Mar falls in the second paid period; on 12 Mar it is running when that payment is voided.
+    const { admin, member, membershipId, second } = await extendedMembership("WH-1", await createThreeMonthPlan());
+    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2027-03-10", lastDay: "2027-03-16", category: "OTHER" });
     await approveFreeze({ actorId: admin.id, freezeId: freeze.freezeId });
-    vi.setSystemTime(new Date("2027-01-12T08:00:00.000Z"));
+    vi.setSystemTime(new Date("2027-03-12T08:00:00.000Z"));
 
     const result = await voidIt(admin, second);
 
-    expect(result.effect).toMatchObject({ membership: "rolled_back", newEnd: ONE_MONTH_LATER, expired: true });
-    expect(await getMembership(membershipId)).toMatchObject({ status: "EXPIRED", endedAt: ONE_MONTH_LATER });
+    expect(result.effect).toMatchObject({ membership: "rolled_back", newEnd: THREE_MONTHS_LATER, expired: true });
+    expect(await getMembership(membershipId)).toMatchObject({ status: "EXPIRED", endedAt: THREE_MONTHS_LATER });
     expect((await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.freezeId } })).status).toBe("COMPLETED");
     expect(await auditRows("membership_freeze.cancelled")).toEqual([]);
   });

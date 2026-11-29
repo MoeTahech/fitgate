@@ -27,7 +27,8 @@ const DAY = 24 * HOUR;
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
 const CLOSING_TODAY = new Date("2026-12-02T20:00:00.000Z");
-const SEVEN_DAYS_LATER = new Date("2026-12-09T08:00:00.000Z");
+// The Class Trial ends at closing time seven days later, on Wednesday 9 December.
+const SEVEN_DAYS_LATER = new Date("2026-12-09T20:00:00.000Z");
 const WEDNESDAY = 3;
 
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);

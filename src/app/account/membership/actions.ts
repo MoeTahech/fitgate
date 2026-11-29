@@ -50,12 +50,13 @@ export async function startTrialAction(_previous: ActionResult, formData: FormDa
 }
 
 export async function requestFreezeAction(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
-  return runMemberAction(formData, freezeRequestFormSchema, ["firstDay", "lastDay"], async (data, { user, ipHash }) => {
+  return runMemberAction(formData, freezeRequestFormSchema, ["firstDay", "lastDay", "category"], async (data, { user, ipHash }) => {
     await requestFreeze({
       userId: user.id,
       membershipId: data.membershipId,
       firstDay: isoDate(data.firstDay),
       lastDay: isoDate(data.lastDay),
+      category: data.category,
       ipHash,
     });
     return { status: "success", message: "Freeze requested. The gym will confirm it before it starts." };

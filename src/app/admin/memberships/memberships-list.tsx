@@ -8,7 +8,7 @@ import { TextLink } from "@/components/text-link";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NativeSelectOption } from "@/components/ui/native-select";
 import { requirePageUser } from "@/lib/auth/session";
-import { formatDay } from "@/lib/memberships-ui/display";
+import { formatDay, formatPeriodEndDay } from "@/lib/memberships-ui/display";
 import { MEMBERSHIP_SOURCE_LABELS } from "@/lib/memberships-ui/labels";
 import {
   listMemberships,
@@ -148,7 +148,7 @@ export async function MembershipsList({ searchParams }: { searchParams: SearchPa
             {
               id: "end",
               header: "End",
-              cell: (m) => (m.endedAt ? `Ended ${formatDay(m.endedAt, timeZone)}` : formatDay(m.currentPeriodEnd, timeZone)),
+              cell: (m) => (m.endedAt ? `Ended ${formatDay(m.endedAt, timeZone)}` : formatPeriodEndDay(m.currentPeriodEnd, timeZone)),
             },
           ]}
         />

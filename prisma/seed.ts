@@ -23,11 +23,11 @@ const openAccessRecurring = {
 
 const plans: SeedPlan[] = [
   { ...openAccessRecurring, slug: "basic", name: "Basic", classAccess: "NONE", intervalMonths: 1, priceCents: 3000 },
-  { ...openAccessRecurring, slug: "basic-3-months", name: "Basic 3 months", classAccess: "NONE", intervalMonths: 3, priceCents: 8100 },
-  { ...openAccessRecurring, slug: "basic-yearly", name: "Basic Yearly", classAccess: "NONE", intervalMonths: 12, priceCents: 28800 },
+  { ...openAccessRecurring, slug: "basic-3-months", name: "Basic 3 months", classAccess: "NONE", intervalMonths: 3, priceCents: 8100, maxFreezeDaysPerYear: 30 },
+  { ...openAccessRecurring, slug: "basic-yearly", name: "Basic Yearly", classAccess: "NONE", intervalMonths: 12, priceCents: 28800, maxFreezeDaysPerYear: 60 },
   { ...openAccessRecurring, slug: "premium", name: "Premium", classAccess: "UNLIMITED", intervalMonths: 1, priceCents: 5000 },
-  { ...openAccessRecurring, slug: "premium-3-months", name: "Premium 3 months", classAccess: "UNLIMITED", intervalMonths: 3, priceCents: 13500 },
-  { ...openAccessRecurring, slug: "premium-yearly", name: "Premium Yearly", classAccess: "UNLIMITED", intervalMonths: 12, priceCents: 48000 },
+  { ...openAccessRecurring, slug: "premium-3-months", name: "Premium 3 months", classAccess: "UNLIMITED", intervalMonths: 3, priceCents: 13500, maxFreezeDaysPerYear: 30 },
+  { ...openAccessRecurring, slug: "premium-yearly", name: "Premium Yearly", classAccess: "UNLIMITED", intervalMonths: 12, priceCents: 48000, maxFreezeDaysPerYear: 60 },
   { ...openAccessRecurring, slug: "couples-basic", name: "Couples Basic", classAccess: "NONE", intervalMonths: 1, priceCents: 5000, maxMembers: 2 },
   { ...openAccessRecurring, slug: "couples-premium", name: "Couples Premium", classAccess: "UNLIMITED", intervalMonths: 1, priceCents: 8500, maxMembers: 2 },
   {

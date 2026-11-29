@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { sha256 } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import type {
+  FreezeCategory,
   FreezeStatus,
   MemberRole,
   Membership,
@@ -173,7 +175,7 @@ export async function createManualPayment(
 export async function createMembershipInvite(
   membershipId: string,
   invitedById: string,
-  overrides: { email?: string; createdAt?: Date; expiresAt?: Date } = {},
+  overrides: { email?: string; token?: string; createdAt?: Date; expiresAt?: Date } = {},
 ) {
   const createdAt = overrides.createdAt ?? new Date();
   return db.membershipInvite.create({
@@ -181,7 +183,7 @@ export async function createMembershipInvite(
       membershipId,
       invitedById,
       email: overrides.email ?? `partner-${randomUUID()}@example.test`,
-      tokenHash: randomBytes(32).toString("hex"),
+      tokenHash: overrides.token === undefined ? randomBytes(32).toString("hex") : sha256(overrides.token),
       createdAt,
       expiresAt: overrides.expiresAt ?? new Date(createdAt.getTime() + 7 * DAY_MS),
     },
@@ -191,7 +193,7 @@ export async function createMembershipInvite(
 export async function createFreeze(
   membershipId: string,
   requestedById: string,
-  overrides: { status?: FreezeStatus; startsAt?: Date; endsAt?: Date; decidedById?: string } = {},
+  overrides: { status?: FreezeStatus; category?: FreezeCategory; startsAt?: Date; endsAt?: Date; decidedById?: string } = {},
 ) {
   const status = overrides.status ?? "REQUESTED";
   const startsAt = overrides.startsAt ?? new Date(Date.now() + 2 * DAY_MS);
@@ -201,12 +203,21 @@ export async function createFreeze(
       membershipId,
       requestedById,
       status,
+      category: overrides.category ?? "OTHER",
       startsAt,
       endsAt: overrides.endsAt ?? new Date(startsAt.getTime() + 7 * DAY_MS),
       decidedById: decided ? (overrides.decidedById ?? requestedById) : null,
       decidedAt: decided ? new Date() : null,
     },
   });
+}
+
+export function createThreeMonthPlan(overrides: Partial<Prisma.PlanUncheckedCreateInput> = {}) {
+  return createPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 30, priceCents: 8100, ...overrides });
+}
+
+export function createYearlyPlan(overrides: Partial<Prisma.PlanUncheckedCreateInput> = {}) {
+  return createPlan({ intervalMonths: 12, maxFreezeDaysPerYear: 60, priceCents: 28800, ...overrides });
 }
 
 const oneTimePlan = { billing: "ONE_TIME", intervalMonths: null } as const;

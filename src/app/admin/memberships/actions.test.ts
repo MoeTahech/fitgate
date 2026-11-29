@@ -50,9 +50,9 @@ const DAY = 24 * HOUR;
 
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
-// The current end, 25 days ahead (27 December, 10:00), and one month later (27 January, 10:00).
-const CURRENT_END = new Date("2026-12-27T08:00:00.000Z");
-const NEXT_END = new Date("2027-01-27T08:00:00.000Z");
+// The current end at closing time on 27 December, and one month later at closing time on 27 January.
+const CURRENT_END = new Date("2026-12-27T20:00:00.000Z");
+const NEXT_END = new Date("2027-01-27T20:00:00.000Z");
 const IDLE: ActionResult = { status: "idle" };
 
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
@@ -176,8 +176,10 @@ describe("extendMembershipAction", () => {
 // Local midnights of Friday 4 December and Friday 11 December: a 7-day freeze from 4 December.
 const DEC_4 = new Date("2026-12-03T22:00:00.000Z");
 const DEC_11 = new Date("2026-12-10T22:00:00.000Z");
-// The front-desk membership recorded at NOW runs one month, to 2 January 10:00.
-const JAN_2 = new Date("2027-01-02T08:00:00.000Z");
+// The front-desk membership recorded at NOW runs three months, to closing time on 2 March; after
+// the 7-day freeze, to closing time on 9 March.
+const MAR_2 = new Date("2027-03-02T20:00:00.000Z");
+const MAR_9 = new Date("2027-03-09T20:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 
 const REFERENCE = "REF-SECRET-1";
@@ -191,7 +193,12 @@ const INVITE_EMAIL = "partner-invite@example.test";
 async function recorded() {
   const admin = await signedInAdmin();
   const owner = await createUser({ name: "Sam Owner" });
-  const plan = await createCouplesPlan({ name: "Couples Basic", priceCents: 5000 });
+  const plan = await createCouplesPlan({
+    name: "Couples Basic 3 months",
+    intervalMonths: 3,
+    maxFreezeDaysPerYear: 30,
+    priceCents: 5000,
+  });
   const { membershipId, paymentId } = await createManualMembership({
     actorId: admin.id,
     userId: owner.id,
@@ -248,7 +255,7 @@ describe("voidPaymentAction", () => {
     expect(result).toEqual({ status: "success", message: "Payment voided. The membership's end moved back." });
     expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({
       status: "ACTIVE",
-      currentPeriodEnd: JAN_2,
+      currentPeriodEnd: MAR_2,
     });
   });
 
@@ -288,7 +295,7 @@ describe("refundPaymentAction", () => {
       refundReason: "Goodwill",
       refundedById: admin.id,
     });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ status: "ACTIVE", currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ status: "ACTIVE", currentPeriodEnd: MAR_2 });
   });
 
   it("refunds the latest payment in full, which withdraws its period like a void", async () => {
@@ -361,9 +368,42 @@ describe("freeze decisions", () => {
       decidedAt: NOW,
     });
     expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({
-      currentPeriodEnd: new Date(JAN_2.getTime() + 7 * DAY),
+      currentPeriodEnd: MAR_9,
     });
     expect(cache.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an approval over the plan's cap, with the days left, and changes nothing", async () => {
+    const { membershipId, owner, freeze } = await recorded();
+    // 24 completed days in November plus the 7 requested make 31 of the plan's 30.
+    await createFreeze(membershipId, owner.id, {
+      status: "COMPLETED",
+      startsAt: new Date("2026-10-31T22:00:00.000Z"),
+      endsAt: new Date("2026-11-24T22:00:00.000Z"),
+    });
+
+    const result = await approveFreezeAction(IDLE, form({ freezeId: freeze.id }));
+
+    expect(result).toEqual({
+      status: "error",
+      message: "Approving would go over the plan's 30 freeze days per 12 months (6 left for these dates).",
+    });
+    expect(result).toEqual(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 6, capDays: 30 } }, "admin"));
+    expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({
+      status: "REQUESTED",
+      decidedById: null,
+      decidedAt: null,
+    });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
+  });
+
+  it("refuses an approval once the plan no longer includes freezes, and changes nothing", async () => {
+    const { plan, membershipId, freeze } = await recorded();
+    await db.plan.update({ where: { id: plan.id }, data: { maxFreezeDaysPerYear: 0 } });
+
+    await expect(approveFreezeAction(IDLE, form({ freezeId: freeze.id }))).resolves.toEqual(adminError("FREEZE_NOT_ON_PLAN"));
+    expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({ status: "REQUESTED" });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
   });
 
   it("explains that a freeze which has started can no longer be approved", async () => {
@@ -386,7 +426,7 @@ describe("freeze decisions", () => {
       reason: "Peak season",
       decidedById: admin.id,
     });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
   });
 
   it("rejects without a reason, storing none", async () => {
@@ -414,7 +454,7 @@ describe("freeze decisions", () => {
 
     expect(result).toEqual({ status: "success", message: "Freeze cancelled. The membership's end moved back." });
     expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({ status: "CANCELLED" });
-    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: JAN_2 });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
   });
 });
 

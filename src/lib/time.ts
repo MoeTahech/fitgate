@@ -156,13 +156,43 @@ export function addDaysZoned(instant: Date, days: number, timeZone: string): Dat
  * The day is clamped to the end of the target month (31 Jan + 1 month = 28/29 Feb).
  */
 export function addMonthsZoned(instant: Date, months: number, timeZone: string): Date {
-  assertInteger("months", months);
   const parts = zonedParts(instant, timeZone);
-  const monthIndex = parts.year * 12 + (parts.month - 1) + months;
+  return zonedToInstant({ ...addMonthsToDate(parts, months), ...timeOf(parts) }, timeZone);
+}
+
+function dateOfWallClock(ms: number): LocalDate {
+  const date = new Date(ms);
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+}
+
+/** The local calendar date of an instant in a time zone. */
+export function localDateOf(instant: Date, timeZone: string): LocalDate {
+  const { year, month, day } = zonedParts(instant, timeZone);
+  return { year, month, day };
+}
+
+/** The calendar date `days` days after `date` (before it when negative). */
+export function addDaysToDate(date: LocalDate, days: number): LocalDate {
+  assertInteger("days", days);
+  return dateOfWallClock(wallClockMs({ year: date.year, month: date.month, day: date.day + days }));
+}
+
+/**
+ * The calendar date `months` months after `date` (before it when negative). The day is clamped
+ * to the end of the target month (31 Jan + 1 month = 28/29 Feb).
+ */
+export function addMonthsToDate(date: LocalDate, months: number): LocalDate {
+  assertInteger("months", months);
+  const monthIndex = date.year * 12 + (date.month - 1) + months;
   const year = Math.floor(monthIndex / 12);
   const month = monthIndex - year * 12 + 1;
-  const day = Math.min(parts.day, daysInMonth(year, month));
-  return zonedToInstant({ year, month, day, ...timeOf(parts) }, timeZone);
+  return { year, month, day: Math.min(date.day, daysInMonth(year, month)) };
+}
+
+/** Whole calendar days from `from` to `to` (0 on the same day, negative when `to` is earlier). */
+export function localDaysBetween(from: LocalDate, to: LocalDate): number {
+  const dateMs = (d: LocalDate) => wallClockMs({ year: d.year, month: d.month, day: d.day });
+  return (dateMs(to) - dateMs(from)) / MS_PER_DAY;
 }
 
 /** The first instant of a local calendar day. If midnight falls in a DST gap, that is the end of the gap. */
@@ -201,6 +231,12 @@ export function formatLocal(
 ): string {
   assertInstant(instant);
   return displayFormatter(timeZone, { ...style, hourCycle: "h23" }).format(instant);
+}
+
+/** A calendar date as "12 Dec 2026" (en-GB, medium), with no time zone involved. */
+export function formatLocalDate(date: LocalDate): string {
+  const ms = wallClockMs({ year: date.year, month: date.month, day: date.day });
+  return displayFormatter("UTC", { dateStyle: "medium" }).format(new Date(ms));
 }
 
 /** Local 24-hour time as HH:MM. */

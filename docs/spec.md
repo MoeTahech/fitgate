@@ -26,17 +26,20 @@ A plan defines what a membership grants.
 | `trialKind` | `GYM` or `CLASS` for the free trial plans, empty otherwise |
 | `priceCents` | Price per billing period in integer cents (USD) |
 | `maxMembers` | People covered by one membership (1 = single, 2 = couple) |
+| `maxFreezeDaysPerYear` | Freeze days allowed per 12 months (see Freezes); 0 means the plan can't be frozen. At most 60, and only recurring `BASE` plans may allow any |
 | `active` | Whether new members can buy it (old plans stay valid for existing members) |
 
 Example plans: Basic (open access), Premium (open + unlimited classes),
 Day Pass (open access until closing), Class Pack (add-on, see below).
 
 ### Plan periods
-All period math runs in the gym time zone and is DST-safe. Planned: recurring and
-`ROLLING` periods will end at closing time on their last day (see Membership usage limits).
-- **Recurring:** the period ends `intervalMonths` calendar months after it starts,
-  at the same local time (clamped to the last day of a shorter month).
-- **One-time `ROLLING`:** ends `durationDays` later at the same local time
+All period math runs in the gym time zone and is DST-safe. The period start is the
+exact start time. Recurring and `ROLLING` periods end at the closing time of their last
+local day, or at the end of that day when the gym is closed then (see End-of-day period
+ends under Membership usage limits).
+- **Recurring:** the last day is `intervalMonths` calendar months after the start day
+  (clamped to the last day of a shorter month).
+- **One-time `ROLLING`:** the last day is `durationDays` days after the start day
   (Class Pack: 60 days, Class Trial: 7 days).
 - **One-time `CALENDAR_DAYS`:** ends at the closing time of the start day (Day Pass,
   Gym Trial). Only `durationDays = 1` is allowed. The end is computed from the
@@ -80,8 +83,9 @@ All period math runs in the gym time zone and is DST-safe. Planned: recurring an
   - The invite page prefills the invited email on sign-in and sign-up via the URL
     (`email=` query param). Accepted for now; revisit at deployment for log exposure.
   - The owner or an admin can remove the partner, and the partner can leave; either
-    frees the seat. Ending the membership ends all its seats and revokes its pending
-    invite.
+    frees the seat. A new partner can join only after a cooldown (see Partner cooldown
+    under Membership usage limits). Ending the membership ends all its seats and revokes
+    its pending invite.
 - **Promo codes:** time-limited discounts (e.g. 20% off the first month) handled
   with Stripe coupons and promotion codes, created by the admin.
 
@@ -109,20 +113,20 @@ page (verified email required; verified phone optional later to limit abuse).
 ### Seed plans (demo and tests)
 Prices are placeholders in USD, editable by the admin; not final.
 
-| Plan | Type | Open access | Classes | Billing | Price |
-|---|---|---|---|---|---|
-| Basic | BASE | Yes | NONE | Recurring, 1 month | 30 |
-| Basic 3 months | BASE | Yes | NONE | Recurring, 3 months | 81 |
-| Basic Yearly | BASE | Yes | NONE | Recurring, 12 months | 288 |
-| Premium | BASE | Yes | UNLIMITED | Recurring, 1 month | 50 |
-| Premium 3 months | BASE | Yes | UNLIMITED | Recurring, 3 months | 135 |
-| Premium Yearly | BASE | Yes | UNLIMITED | Recurring, 12 months | 480 |
-| Couples Basic | BASE | Yes | NONE | Recurring, 1 month, 2 people | 50 |
-| Couples Premium | BASE | Yes | UNLIMITED | Recurring, 1 month, 2 people | 85 |
-| Day Pass | BASE | Yes | NONE | One-time, until today's closing | 10 |
-| Gym Trial | BASE | Yes | NONE | One-time, until today's closing | 0 |
-| Class Trial | ADDON | No | CREDITS (1) | One-time, 7 days | 0 |
-| Class Pack | ADDON | No | CREDITS (10) | One-time, 60 days | 70 |
+| Plan | Type | Open access | Classes | Billing | Price | Freeze days / 12 months |
+|---|---|---|---|---|---|---|
+| Basic | BASE | Yes | NONE | Recurring, 1 month | 30 | 0 |
+| Basic 3 months | BASE | Yes | NONE | Recurring, 3 months | 81 | 30 |
+| Basic Yearly | BASE | Yes | NONE | Recurring, 12 months | 288 | 60 |
+| Premium | BASE | Yes | UNLIMITED | Recurring, 1 month | 50 | 0 |
+| Premium 3 months | BASE | Yes | UNLIMITED | Recurring, 3 months | 135 | 30 |
+| Premium Yearly | BASE | Yes | UNLIMITED | Recurring, 12 months | 480 | 60 |
+| Couples Basic | BASE | Yes | NONE | Recurring, 1 month, 2 people | 50 | 0 |
+| Couples Premium | BASE | Yes | UNLIMITED | Recurring, 1 month, 2 people | 85 | 0 |
+| Day Pass | BASE | Yes | NONE | One-time, until today's closing | 10 | 0 |
+| Gym Trial | BASE | Yes | NONE | One-time, until today's closing | 0 | 0 |
+| Class Trial | ADDON | No | CREDITS (1) | One-time, 7 days | 0 | 0 |
+| Class Pack | ADDON | No | CREDITS (10) | One-time, 60 days | 70 | 0 |
 
 ## Modules
 
@@ -179,40 +183,65 @@ Stripe webhooks.
 
 ### Freezes
 - Only the owner can request a freeze, and only on a recurring `BASE` membership
-  (not a Day Pass, trial, or Class Pack). Until the Stripe milestone adds pausing the
-  subscription in Stripe, only manual memberships can be frozen.
+  (not a Day Pass, trial, or Class Pack) whose plan allows freezes
+  (`maxFreezeDaysPerYear > 0`; see Freeze cap under Membership usage limits). Until the
+  Stripe milestone adds pausing the subscription in Stripe, only manual memberships can
+  be frozen.
 - Freezes cover whole local days, start at least 2 days ahead (the day after tomorrow
   or later), last 1 to 30 days, and must start before the period end. One open freeze
-  per membership.
+  per membership. Each request has a reason category (see Freeze reason category).
 - An admin approves or rejects the request before its start date. A request whose
   start passes undecided lapses (`CANCELLED`).
-- Approval leaves the stored status `ACTIVE` and pushes the period end back by the
-  freeze length; the membership isn't usable inside the freeze window and is shown as
-  `FROZEN` there. Access never depends on a job flipping the status.
+- Approval re-checks the plan and its freeze cap. It leaves the stored status `ACTIVE`
+  and pushes the period end back by the freeze length; the membership isn't usable
+  inside the freeze window and is shown as `FROZEN` there. Access never depends on a job
+  flipping the status.
 - The owner or an admin can cancel a freeze before it starts; cancelling an approved
   one undoes the shift. A freeze that has started can't be ended early.
 
-### Membership usage limits (Planned)
-Not built yet. One follow-up PR after the pages PR ("membership usage limits") adds
-limits on partner changes and freezes, and changes how periods end. The constants are
-fixed, not per plan length.
-- **Partner cooldown.** After a Couples partner seat ends (the partner left or the owner
-  removed them), a new partner can join only after `PARTNER_CHANGE_COOLDOWN_DAYS = 15`
-  days. The invite form shows the date from which a partner can be invited. Admins can
-  still remove a partner at any time. Only the membership waits, not the person who
-  left: they can join any other membership right away.
-- **Freeze cap.** At most `MAX_FREEZE_DAYS_PER_YEAR = 60` freeze days per membership over
-  the last 12 months. Approved and completed freezes count; cancelled, rejected, and
-  lapsed requests don't. Each freeze still lasts 1 to 30 days. The freeze request form
-  shows how many freeze days are left.
-- **Freezes only on longer plans.** A per-plan `freezable` flag: false for the monthly
-  plans (Basic, Premium, Couples Basic, Couples Premium), true for the 3-month and yearly
-  plans. Only a membership on a `freezable` plan can be frozen, so the freeze form isn't
-  offered on a monthly plan. A monthly member who wants a break doesn't renew.
+### Membership usage limits
+Limits on partner changes and freezes, and how periods end (milestone 2a.4; plan in
+`docs/plans/membership-usage-limits.md`). The partner cooldown is a fixed constant;
+the freeze cap is set per plan.
+- **Partner cooldown.** After a Couples partner seat ends (the partner left, or the owner
+  or an admin removed them), a new partner can join from the start of the local day
+  `PARTNER_CHANGE_COOLDOWN_DAYS = 15` days after the day the last partner seat ended
+  (a partner who left on 1 Dec can be replaced from 00:00 on 16 Dec). This is checked
+  when an invite is sent or resent and again when one is accepted; the error names that
+  date. While the cooldown runs, the owner's invite form is replaced by "You can invite a
+  new partner from {date}." Admins can still remove a partner at any time. Only the
+  membership waits, not the person who left: they can join any other membership right
+  away.
+- **Freeze cap.** Each plan sets `maxFreezeDaysPerYear`: 0 for the monthly plans (Basic,
+  Premium, Couples Basic, Couples Premium), 30 for the 3-month plans, 60 for the yearly
+  plans. Other plans (e.g. 6-month) have 0 until an admin sets a value. The freeze days
+  of the membership's approved and completed freezes that fall within the 12 months
+  ending on the new freeze's last day, plus the new freeze's days, may not exceed the
+  plan's value. The window starts the day after the same date 12 months earlier (29 Feb
+  clamps to 28 Feb), and only days inside it count. Cancelled, rejected, and lapsed
+  requests don't count. The cap is checked when the freeze is requested and again when
+  it is approved, so a lowered cap applies to pending requests; the error says how many
+  days are left for those dates. Each freeze still lasts 1 to 30 days. The cap counts per
+  membership, so a new membership (a switch, or a late payer's new one) starts afresh.
+- **Freezes only on plans that allow them.** A plan with `maxFreezeDaysPerYear = 0` can't
+  be frozen: requests and approvals are refused, and instead of the freeze form the
+  member page says in one line that the plan doesn't include freezes. A monthly member
+  who wants a break doesn't renew. Only recurring `BASE` plans may have a value above 0
+  (database constraint).
+- **Days left.** The freeze form shows the freeze days left, counted for a freeze ending
+  on the earliest allowed start day. That is a lower bound: a later freeze may have more
+  days left, never fewer, and the server checks the exact dates. When it is 0 the form is
+  hidden and the page says the plan's freeze days for the last 12 months are used up.
 - **Freeze reason category.** A freeze request requires a category: Travel, Injury or
   illness, Work, or Other. There is no free text, so no health details are stored. The
-  category is shown to admins in the pending freeze queue and on the membership's
-  freezes. It is kept out of audit details, like notes and reasons.
+  owner sees it on their own requests; admins see it in the pending freeze queue and on
+  the membership's freezes. A Couples partner never sees it. It is kept out of audit
+  details, like notes and reasons.
+- **Change plan hint.** A member who owns a current recurring `BASE` membership (not a Day
+  Pass or Gym Trial) sees the other active recurring `BASE` plans with their prices (not
+  their current plan, trials, Day Pass, or add-ons), with "To change plan, visit the front
+  desk. Days left on your current plan aren't refunded." Partners don't see it. There is
+  no in-app switch request; the switch itself is the admin's (see Replacing an open base).
 - **End-of-day period ends.** Recurring and one-time `ROLLING` plans end at the closing
   time of their last local day instead of at the start's local time. The last day is
   the one Plan periods gives today (`intervalMonths` months or `durationDays` days after
@@ -225,7 +254,12 @@ fixed, not per plan length.
   and freezes keep moving whole days: an extension moves the last day by the plan's
   months, a freeze by its length, and the new end is the closing time of the new last
   day (end of day when closed). The closing time is read when the new end is computed
-  and stored, like Day Pass, so later opening-hour changes don't move it.
+  and stored, like Day Pass, so later opening-hour changes don't move it; cancelling an
+  approved freeze recomputes the end the same way, from the last day moved back. Void
+  and full-refund rollbacks still return to the payment's stored period start. Stored
+  ends from before this rule are not rewritten; it applies to ends computed from then on.
+  A displayed end shows its last day (an end at local midnight reads as "end of day" on
+  the day before).
 
 ### Manual payments
 Admins can record payments made outside Stripe.
@@ -287,7 +321,13 @@ Built for the manual-payment phase; Stripe checkout comes in milestone 2b.
   - Current memberships show status, period, and credits left when the plan has credits. On
     a Couples membership the owner manages the partner (invite, resend, withdraw the invite,
     remove) and the partner can leave. Everyone on a membership sees its freezes, including
-    the reason of a rejected one; the owner requests, withdraws or cancels them.
+    the reason of a rejected one; the owner requests, withdraws or cancels them. The owner's
+    request form asks for a reason category and shows the freeze days left; on a plan without
+    freezes, or with no days left, a one-line explanation replaces it. Only the owner sees
+    the reason category. During the partner cooldown the invite form is replaced by the date
+    from which a partner can be invited.
+  - "Change plan" (owners of a current recurring base only): the other recurring base plans
+    with their prices and the front desk message (see Change plan hint).
   - Free trials: a trial the member can start shows a card and a confirmation dialog (see
     Free trials; "Not now" cancels). If it can't start only because the gym is closed for
     the rest of today or the email isn't verified, the card says so; any other ineligible
@@ -305,11 +345,12 @@ Built for the manual-payment phase; Stripe checkout comes in milestone 2b.
   membership that can be extended, their memberships, payments (with recorder and
   reference) and trials used.
 - **Admin Memberships** (`/admin/memberships`): the pending freeze queue (soonest start
-  first; approve, or reject with an optional reason the member sees) above every
+  first, with each request's reason category; approve, or reject with an optional reason
+  the member sees) above every
   membership, filterable by status, plan, source, and "ending in the next 7 days". A
   membership's page shows its summary, extend card, seats, invites, payments with their
-  full history and the void or refund each still accepts, freezes (approve, reject, or
-  cancel an approved one), credits for credit plans, and its audit trail.
+  full history and the void or refund each still accepts, freezes with their reason
+  category (approve, reject, or cancel an approved one), credits for credit plans, and its audit trail.
 - **Admin Payments** (`/admin/payments`): every recorded payment, filterable by method,
   status, and paid date (local days, inclusive), with totals per currency (gross, refunded,
   net, count) over all payments matching the filters, not just the page. Totals exclude
@@ -378,8 +419,9 @@ indexes live as raw SQL in the migrations.
   REVOKED | EXPIRED, expiresAt, acceptance and revocation details); one pending
   invite per email.
 - `GymSettings` (singleton: name, time zone, capacity) and `OpeningHours` (per weekday).
-- `Plan` — as described under Plans (including `durationMode` and `trialKind`, one
-  active plan per trial kind), plus `sortOrder`, Stripe product/price ids.
+- `Plan` — as described under Plans (including `durationMode`, `trialKind` with one
+  active plan per trial kind, and `maxFreezeDaysPerYear`, 0–60 and above 0 only on
+  recurring `BASE` plans), plus `sortOrder`, Stripe product/price ids.
 - `Membership` (owner, plan, source: STRIPE | MANUAL | TRIAL, status, period dates,
   cancelAtPeriodEnd, pastDueSince, endedAt, Stripe ids, createdBy for manual).
 - `MembershipMember` (membership, user, role OWNER | PARTNER, plan type, joinedAt,
@@ -389,8 +431,9 @@ indexes live as raw SQL in the migrations.
   REVOKED | EXPIRED, expiresAt, revokedAt and revoker; no revoker means the system
   revoked it when the membership ended).
 - `MembershipFreeze` (start and end at local day starts, status REQUESTED | APPROVED |
-  REJECTED | CANCELLED | COMPLETED, requester, admin decision) — one open freeze per
-  membership.
+  REJECTED | CANCELLED | COMPLETED, reason category TRAVEL | INJURY_OR_ILLNESS | WORK |
+  OTHER, requester, admin decision with an optional rejection reason) — one open freeze
+  per membership.
 - `TrialRedemption` (user, membership, kind GYM | CLASS, hashed email/phone) — each
   kind once per user, per email hash, and per phone hash.
 - `Payment` (membership, payer, method, status, amount and refunded amount,
@@ -456,9 +499,10 @@ indexes live as raw SQL in the migrations.
         `docs/plans/ui-foundation.md`). Done.
      3. Pages PR: member membership page, admin members, memberships, and
         payments pages (plan in `docs/plans/memberships-ui.md`). Done.
-     4. Membership usage limits (Planned): partner cooldown, yearly freeze cap,
-        freezes only on longer plans, a freeze reason category, and end-of-day period
-        ends (see Membership usage limits). One follow-up PR after the pages PR.
+     4. **Membership usage limits** (plan in `docs/plans/membership-usage-limits.md`):
+        partner cooldown, per-plan freeze cap (freezes only on plans that allow them), a
+        freeze reason category, a change plan hint, and end-of-day period ends (see
+        Membership usage limits). Done.
    - **2b — Stripe:** Checkout, subscriptions (incl. multi-month plans and promo
      codes), webhooks, Stripe-driven membership status, Stripe purchase of
      couples plans, Stripe membership freezes (pause in Stripe).

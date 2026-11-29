@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
+import { membershipErrorResult } from "@/lib/memberships-ui/messages";
 import { getRequestIpHash } from "@/lib/request-ip";
 import { MembershipError, type MembershipErrorCode } from "@/lib/services/memberships/errors";
 import { acceptMembershipInvite } from "@/lib/services/memberships/invites";
@@ -41,7 +42,8 @@ export async function acceptInviteAction(_previous: AcceptFormState, formData: F
     await acceptMembershipInvite({ userId: user.id, token: token.data, ipHash: await getRequestIpHash() });
   } catch (error) {
     if (error instanceof MembershipError) {
-      return { status: "error", message: MESSAGES[error.code] ?? "Something went wrong. Please try again." };
+      const message = error.code === "PARTNER_COOLDOWN" ? membershipErrorResult(error, "member").message : MESSAGES[error.code];
+      return { status: "error", message: message ?? "Something went wrong. Please try again." };
     }
     throw error;
   }

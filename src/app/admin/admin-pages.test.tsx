@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
 import { resetDatabase } from "../../../tests/support/database";
-import { createManualPayment, createOwnedMembership, createPlan, createUser } from "../../../tests/support/factories";
+import { createFreeze, createManualPayment, createOwnedMembership, createPlan, createUser } from "../../../tests/support/factories";
 import { byAttr, byTag, classesOf, find, findAll, renderMarkup, textOf } from "../../../tests/support/markup";
 import { MemberDetailView } from "./members/[userId]/member-detail";
 import { MembersList } from "./members/members-list";
 import { MembershipDetailView } from "./memberships/[id]/membership-detail";
 import { MembershipsList } from "./memberships/memberships-list";
+import { PendingFreezes } from "./memberships/pending-freezes";
 import { PaymentsList } from "./payments/payments-list";
 
 const session = vi.hoisted(() => ({ user: null as SessionUser | null }));
@@ -132,6 +133,39 @@ describe("admin member detail payments", () => {
     expect(classesOf(cell)).toContain("wrap-anywhere");
     expect(textOf(cell!)).toContain("Recorded by Gina Guarded");
     expect(findAll(table!, byTag("th")).map(textOf)).not.toContain("Recorded by");
+  });
+});
+
+describe("admin freeze reasons", () => {
+  async function freezeFor(overrides: Parameters<typeof createFreeze>[2]) {
+    const membership = await db.membership.findUniqueOrThrow({ where: { id: target.membershipId } });
+    return createFreeze(membership.id, target.memberId, overrides);
+  }
+
+  it("shows the reason in the pending freeze queue", async () => {
+    session.user = sessionUser("ADMIN");
+    await freezeFor({ category: "TRAVEL" });
+
+    const root = renderMarkup(await PendingFreezes());
+    const table = find(root, byAttr("aria-label", "Pending freeze requests"));
+    expect(table).toBeDefined();
+    expect(textOf(table!)).toContain("Reason: Travel");
+  });
+
+  it("shows the reason on each freeze of the membership page, apart from a rejection's text", async () => {
+    session.user = sessionUser("ADMIN");
+    await freezeFor({ category: "INJURY_OR_ILLNESS" });
+    const rejected = await freezeFor({ status: "REJECTED", category: "WORK" });
+    await db.membershipFreeze.update({ where: { id: rejected.id }, data: { reason: "Peak season" } });
+
+    const root = renderMarkup(await MembershipDetailView({ params: Promise.resolve({ id: target.membershipId }) }));
+    const table = find(root, byAttr("aria-label", "Freezes"));
+    expect(table).toBeDefined();
+    const text = textOf(table!);
+    expect(text).toContain("Reason: Injury or illness");
+    expect(text).toContain("Reason: Work");
+    expect(text).toContain("Rejected: Peak season");
+    expect(text).not.toContain("Reason: Peak season");
   });
 });
 

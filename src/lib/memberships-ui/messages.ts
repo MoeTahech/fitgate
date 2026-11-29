@@ -2,12 +2,15 @@ import { z } from "zod";
 import type { AuthErrorCode } from "@/lib/auth/guards";
 import type {
   FreezeDatesDetails,
+  FreezeLimitDetails,
   MembershipErrorCode,
   MembershipErrorDetails,
   OpenBaseConflictDetails,
   OpenBaseConflictReason,
+  PartnerCooldownDetails,
 } from "@/lib/services/memberships/errors";
-import { MAX_FREEZE_DAYS } from "@/lib/services/memberships/schemas";
+import { localDateSchema, MAX_FREEZE_DAYS } from "@/lib/services/memberships/schemas";
+import { formatLocalDate, type LocalDate } from "@/lib/time";
 import type { ActionResult } from "./forms";
 
 export type MessageAudience = "member" | "admin";
@@ -17,6 +20,7 @@ export type MembershipErrorLike = { code: MembershipErrorCode; details?: Members
 
 const RELOAD = "Reload the page and try again.";
 const RATE_LIMITED = "Too many attempts. Please wait a few minutes and try again.";
+const PARTNER_COOLDOWN_FALLBACK = "This membership can't take a new partner yet, because its partner changed recently.";
 
 const MEMBER_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   ACTOR_NOT_ADMIN: "You don't have permission to do that.",
@@ -44,6 +48,8 @@ const MEMBER_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   PAYMENT_NOT_VALID: "This payment can't be changed here. Please contact the front desk.",
   NOT_OWNER: "Only the person who holds this membership can do this.",
   NOT_FREEZABLE: "This membership can't be frozen.",
+  FREEZE_NOT_ON_PLAN: "Your plan doesn't include freezes.",
+  FREEZE_LIMIT_REACHED: "You don't have enough freeze days left for these dates. Choose a shorter freeze.",
   INVALID_FREEZE_DATES: "Check the freeze dates.",
   FREEZE_ALREADY_OPEN: "You already have a freeze requested or planned. Cancel it first to choose other dates.",
   FREEZE_NOT_FOUND: `This freeze no longer exists. ${RELOAD}`,
@@ -62,6 +68,7 @@ const MEMBER_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   EMAIL_MISMATCH: "This invite was sent to a different email address.",
   OWN_MEMBERSHIP: "This is your own membership.",
   PARTNER_NOT_FOUND: `This partner is no longer on the membership. ${RELOAD}`,
+  PARTNER_COOLDOWN: PARTNER_COOLDOWN_FALLBACK,
 };
 
 const ADMIN_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
@@ -91,6 +98,8 @@ const ADMIN_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   PAYMENT_NOT_VALID: "This payment was voided or didn't go through, so it can't be corrected.",
   NOT_OWNER: "Only the membership owner or an admin can do this.",
   NOT_FREEZABLE: "Only active front-desk memberships on recurring plans can be frozen.",
+  FREEZE_NOT_ON_PLAN: "This membership's plan doesn't include freezes.",
+  FREEZE_LIMIT_REACHED: "Approving would go over the plan's freeze days per 12 months.",
   INVALID_FREEZE_DATES: "The freeze dates aren't valid.",
   FREEZE_ALREADY_OPEN: "This membership already has a freeze requested or planned.",
   FREEZE_NOT_FOUND: `This freeze no longer exists. ${RELOAD}`,
@@ -109,6 +118,7 @@ const ADMIN_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   EMAIL_MISMATCH: "This invite was sent to a different email address.",
   OWN_MEMBERSHIP: "The owner can't join their own membership.",
   PARTNER_NOT_FOUND: `This partner is no longer on the membership. ${RELOAD}`,
+  PARTNER_COOLDOWN: PARTNER_COOLDOWN_FALLBACK,
 };
 
 const MESSAGES: Readonly<Record<MessageAudience, Readonly<Record<MembershipErrorCode, string>>>> = {
@@ -118,7 +128,7 @@ const MESSAGES: Readonly<Record<MessageAudience, Readonly<Record<MembershipError
 
 /** The form field each code belongs to, per audience; the error shows there instead of the form alert. */
 const FIELD_OF_CODE: Readonly<Record<MessageAudience, Partial<Record<MembershipErrorCode, string>>>> = {
-  member: { INVITE_OWN_EMAIL: "email" },
+  member: { INVITE_OWN_EMAIL: "email", FREEZE_LIMIT_REACHED: "lastDay" },
   admin: { DUPLICATE_REFERENCE: "reference", INVALID_AMOUNT: "amount" },
 };
 
@@ -175,6 +185,52 @@ export const FREEZE_DATE_FIELD_ERRORS: Readonly<Record<FreezeDatesDetails["reaso
   AFTER_PERIOD_END: { field: "firstDay", message: "The freeze has to start before your membership ends" },
 };
 
+const freezeLimitSchema = z.object({
+  daysLeft: z.number().int().min(0),
+  capDays: z.number().int().min(1),
+}) satisfies z.ZodType<FreezeLimitDetails>;
+
+function freezeLimitMessage(details: MembershipErrorDetails | undefined, audience: MessageAudience): string | null {
+  const parsed = freezeLimitSchema.safeParse(details);
+  if (!parsed.success) return null;
+  const { daysLeft, capDays } = parsed.data;
+  if (audience === "admin") {
+    return `Approving would go over the plan's ${freezeDaysText(capDays)} per 12 months (${daysLeft} left for these dates).`;
+  }
+  if (daysLeft === 0) return `No freeze days left for these dates. Your plan allows ${capDays} per 12 months.`;
+  return `Only ${freezeDaysText(daysLeft)} left for these dates (${capDays} per 12 months). Choose a shorter freeze.`;
+}
+
+function freezeDaysText(days: number): string {
+  return `${days} freeze ${days === 1 ? "day" : "days"}`;
+}
+
+const partnerCooldownSchema = z.object({ availableFrom: localDateSchema }) satisfies z.ZodType<
+  { availableFrom: LocalDate },
+  PartnerCooldownDetails
+>;
+
+/** The same neutral sentence for the owner, the accepter and admins. */
+function partnerCooldownMessage(details: MembershipErrorDetails | undefined): string | null {
+  const parsed = partnerCooldownSchema.safeParse(details);
+  if (!parsed.success) return null;
+  return `This membership can take a new partner from ${formatLocalDate(parsed.data.availableFrom)}.`;
+}
+
+/** Copy built from the error's details, when they parse; null falls back to the code's copy. */
+function detailedMessage(error: MembershipErrorLike, audience: MessageAudience): string | null {
+  switch (error.code) {
+    case "HAS_ACTIVE_BASE":
+      return audience === "admin" ? conflictMessage(error.details) : null;
+    case "FREEZE_LIMIT_REACHED":
+      return freezeLimitMessage(error.details, audience);
+    case "PARTNER_COOLDOWN":
+      return partnerCooldownMessage(error.details);
+    default:
+      return null;
+  }
+}
+
 /**
  * The action result for a membership error: copy for the audience, on its form field where it
  * belongs to one. Never mentions whether other accounts exist (`RATE_LIMITED` is generic).
@@ -188,7 +244,7 @@ export function membershipErrorResult(error: MembershipErrorLike, audience: Mess
     }
   }
 
-  const message = (error.code === "HAS_ACTIVE_BASE" && audience === "admin" ? conflictMessage(error.details) : null) ?? MESSAGES[audience][error.code];
+  const message = detailedMessage(error, audience) ?? MESSAGES[audience][error.code];
   const field = FIELD_OF_CODE[audience][error.code];
   return field ? { status: "error", fieldErrors: { [field]: message } } : { status: "error", message };
 }

@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/empty-state";
 import { SectionHeader } from "@/components/page-header";
 import { PaymentStatusBadge } from "@/components/status-badge";
 import type { MembershipStatus } from "@/generated/prisma/client";
-import { correctionEffect, formatDay, paymentHistoryLines } from "@/lib/memberships-ui/display";
+import { correctionEffect, formatDay, paymentCoversText, paymentHistoryLines } from "@/lib/memberships-ui/display";
 import { PAYMENT_METHOD_LABELS } from "@/lib/memberships-ui/labels";
 import { formatMoney } from "@/lib/money";
 import type { MembershipDetailPayment } from "@/lib/services/memberships/queries";
@@ -11,7 +11,15 @@ import { RefundPaymentButton, VoidPaymentButton } from "../row-actions";
 
 type CorrectedMembership = { status: MembershipStatus; currentPeriodStart: Date };
 
-function PaymentSummary({ payment, timeZone }: { payment: MembershipDetailPayment; timeZone: string }) {
+function PaymentSummary({
+  payment,
+  membershipPeriodStart,
+  timeZone,
+}: {
+  payment: MembershipDetailPayment;
+  membershipPeriodStart: Date;
+  timeZone: string;
+}) {
   return (
     <div className="flex flex-col gap-0.5">
       <div className="flex flex-wrap items-center gap-2">
@@ -27,7 +35,7 @@ function PaymentSummary({ payment, timeZone }: { payment: MembershipDetailPaymen
       </p>
       {payment.periodStart && payment.periodEnd ? (
         <p className="text-muted-foreground">
-          Covers {formatDay(payment.periodStart, timeZone)} – {formatDay(payment.periodEnd, timeZone)}
+          Covers {paymentCoversText({ periodStart: payment.periodStart, periodEnd: payment.periodEnd }, membershipPeriodStart, timeZone)}
         </p>
       ) : null}
     </div>
@@ -60,7 +68,10 @@ export function PaymentsSection({
           rows={payments}
           rowKey={(payment) => payment.id}
           columns={[
-            { id: "payment", header: "Payment", cell: (payment) => <PaymentSummary payment={payment} timeZone={timeZone} /> },
+            { id: "payment", header: "Payment", cell: (payment) => (
+                <PaymentSummary payment={payment} membershipPeriodStart={membership.currentPeriodStart} timeZone={timeZone} />
+              ),
+            },
             {
               id: "history",
               header: "History",

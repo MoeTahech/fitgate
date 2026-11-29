@@ -1,8 +1,14 @@
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import { formatMoney } from "@/lib/money";
-import type { MembershipDetailPayment, OpenBaseView, RecordablePlan } from "@/lib/services/memberships/queries";
-import { freezeDisplayStatus, type FreezeWindow } from "@/lib/services/memberships/rules";
-import { addDaysZoned, formatLocal, formatLocalTime, zonedParts } from "@/lib/time";
+import type {
+  JoinablePlan,
+  MembershipDetailPayment,
+  MyMembership,
+  OpenBaseView,
+  RecordablePlan,
+} from "@/lib/services/memberships/queries";
+import { freezeDisplayStatus, periodLastDay, type FreezeWindow } from "@/lib/services/memberships/rules";
+import { addDaysToDate, addDaysZoned, formatLocal, formatLocalDate, formatLocalTime, localDateOf, zonedParts } from "@/lib/time";
 import { CONFLICT_REASON_MESSAGES, switchLossText } from "./messages";
 
 const DATE_ONLY = { dateStyle: "medium" } as const;
@@ -13,10 +19,27 @@ export function formatDay(instant: Date, timeZone: string): string {
   return formatLocal(instant, timeZone, DATE_ONLY);
 }
 
-function isSameLocalDay(a: Date, b: Date, timeZone: string): boolean {
-  const x = zonedParts(a, timeZone);
-  const y = zonedParts(b, timeZone);
-  return x.year === y.year && x.month === y.month && x.day === y.day;
+/** The last day a period end covers, as "26 Dec 2026": a midnight end shows the day before. */
+export function formatPeriodEndDay(end: Date, timeZone: string): string {
+  return formatLocalDate(periodLastDay(end, timeZone));
+}
+
+/** An end at the start of a local day (closing at 1440, a closed day, or a DST-gap midnight) covers the whole last day. */
+function isMidnightEnd(end: Date, timeZone: string): boolean {
+  const lastDay = periodLastDay(end, timeZone);
+  const endDay = localDateOf(end, timeZone);
+  return lastDay.year !== endDay.year || lastDay.month !== endDay.month || lastDay.day !== endDay.day;
+}
+
+/** When a pass ends: "closing (21:00)", or "the end of the day" when the end falls at midnight (closing at 1440). */
+export function closingText(end: Date, timeZone: string): string {
+  return isMidnightEnd(end, timeZone) ? "the end of the day" : `closing (${formatLocalTime(end, timeZone)})`;
+}
+
+/** A period end as "26 Dec 2026, 23:00", or "26 Dec 2026, end of day" for a midnight end. */
+export function formatPeriodEnd(end: Date, timeZone: string): string {
+  const time = isMidnightEnd(end, timeZone) ? "end of day" : formatLocalTime(end, timeZone);
+  return `${formatPeriodEndDay(end, timeZone)}, ${time}`;
 }
 
 export function pluralDays(days: number): string {
@@ -32,19 +55,22 @@ function isEndedStatus(status: MembershipStatus): boolean {
 type PeriodView = { currentPeriodStart: Date; currentPeriodEnd: Date; endsAtClosing: boolean };
 
 /**
- * The period with the time it ends ("26 Nov 2026 – 26 Dec 2026, 14:37"): memberships end at the
- * time of day they started, not at the end of the day. A pass that ends at closing time (Day
- * Pass, Gym Trial) shows "Valid today until closing (21:00)" on its day, else its date with the
- * closing time.
+ * The period with its end ("26 Nov 2026 – 26 Dec 2026, 23:00"): memberships end at closing time
+ * on their last day, or "end of day" when that end falls at midnight. A pass that ends at closing
+ * time (Day Pass, Gym Trial) shows "Valid today until closing (21:00)" on its day, else its date
+ * with the closing time.
  */
 export function periodText(m: PeriodView, timeZone: string, now: Date): string {
   if (m.endsAtClosing) {
-    const closing = formatLocalTime(m.currentPeriodEnd, timeZone);
-    return isSameLocalDay(m.currentPeriodEnd, now, timeZone)
-      ? `Valid today until closing (${closing})`
-      : `${formatDay(m.currentPeriodEnd, timeZone)}, until closing (${closing})`;
+    const until = closingText(m.currentPeriodEnd, timeZone);
+    const lastDay = periodLastDay(m.currentPeriodEnd, timeZone);
+    const today = localDateOf(now, timeZone);
+    if (lastDay.year === today.year && lastDay.month === today.month && lastDay.day === today.day) {
+      return `Valid today until ${until}`;
+    }
+    return `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until ${until}`;
   }
-  return `${formatDay(m.currentPeriodStart, timeZone)} – ${formatDay(m.currentPeriodEnd, timeZone)}, ${formatLocalTime(m.currentPeriodEnd, timeZone)}`;
+  return `${formatDay(m.currentPeriodStart, timeZone)} – ${formatPeriodEnd(m.currentPeriodEnd, timeZone)}`;
 }
 
 type FreezeDates = Pick<FreezeWindow, "startsAt" | "endsAt">;
@@ -76,6 +102,27 @@ export function canCancelFreeze(f: FreezeWindow, now: Date): boolean {
   return CANCELLABLE_FREEZE_STATUSES.includes(freezeDisplayStatus(f, now)) && f.startsAt.getTime() > now.getTime();
 }
 
+// ─── Change plan ─────────────────────────────────────────────────────────────
+
+/**
+ * The plans to show a member who could change plan: the other recurring base plans, when they own
+ * a current manual recurring base membership (not a Day Pass or Gym Trial, not a partner seat, not
+ * an online subscription, which the front desk can't switch). Trials, the Day Pass and add-ons
+ * never appear. Empty for anyone else.
+ */
+export function changePlanOptions(
+  plans: readonly JoinablePlan[],
+  current: readonly Pick<MyMembership, "plan" | "seat" | "source">[],
+): JoinablePlan[] {
+  const owned = current.find(
+    ({ plan, seat, source }) => seat.role === "OWNER" && source === "MANUAL" && plan.type === "BASE" && plan.billing === "RECURRING",
+  );
+  if (!owned) return [];
+  return plans.filter(
+    (plan) => plan.id !== owned.plan.id && plan.type === "BASE" && plan.billing === "RECURRING" && plan.trialKind === null,
+  );
+}
+
 // ─── Past memberships ────────────────────────────────────────────────────────
 
 export type PastEntry = { status: MembershipStatus | "LEFT"; endedAt: Date | null };
@@ -86,6 +133,23 @@ export type PastEntry = { status: MembershipStatus | "LEFT"; endedAt: Date | nul
  */
 export function pastEntry(m: { status: MembershipStatus; endedAt: Date | null; seat: { endedAt: Date | null } }): PastEntry {
   return isEndedStatus(m.status) ? { status: m.status, endedAt: m.endedAt } : { status: "LEFT", endedAt: m.seat.endedAt };
+}
+
+// ─── Payment periods ─────────────────────────────────────────────────────────
+
+/**
+ * The local days a payment covers, as "27 Dec 2026 – 26 Jan 2027". An extension (its period
+ * starts after the membership's current period start) starts at the previous end, so it covers
+ * from the day after that end's last day; the first payment covers from its start's day.
+ */
+export function paymentCoversText(
+  payment: { periodStart: Date; periodEnd: Date },
+  membershipPeriodStart: Date | null,
+  timeZone: string,
+): string {
+  const isExtension = membershipPeriodStart !== null && payment.periodStart.getTime() > membershipPeriodStart.getTime();
+  const firstDay = isExtension ? addDaysToDate(periodLastDay(payment.periodStart, timeZone), 1) : localDateOf(payment.periodStart, timeZone);
+  return `${formatLocalDate(firstDay)} – ${formatPeriodEndDay(payment.periodEnd, timeZone)}`;
 }
 
 // ─── Payment corrections ─────────────────────────────────────────────────────
@@ -102,7 +166,7 @@ type CorrectedMembership = { status: MembershipStatus; currentPeriodStart: Date 
 export function correctionEffect(payment: CorrectedPayment, membership: CorrectedMembership, timeZone: string, now: Date): string {
   if (isEndedStatus(membership.status) || payment.periodStart === null) return "The membership has ended, so it stays as it is.";
   if (payment.periodStart.getTime() <= membership.currentPeriodStart.getTime()) return "This cancels the membership.";
-  const date = formatDay(payment.periodStart, timeZone);
+  const date = formatPeriodEndDay(payment.periodStart, timeZone);
   return payment.periodStart.getTime() <= now.getTime()
     ? `The membership's end moves back to ${date}, which has passed, so it ends now.`
     : `The membership's end moves back to ${date}.`;

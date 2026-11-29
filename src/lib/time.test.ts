@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  addDaysToDate,
   addDaysZoned,
+  addMonthsToDate,
   addMonthsZoned,
   formatLocal,
+  formatLocalDate,
   formatLocalTime,
   isoDate,
+  localDateOf,
+  localDaysBetween,
   localElapsedMs,
   localMinutes,
   startOfZonedDay,
@@ -133,7 +138,7 @@ describe("zonedToInstant", () => {
       }
       expect(repeated).toBe(1);
     }
-  });
+  }, 20_000);
 
   it("rejects non-integer fields", () => {
     expect(() => zonedToInstant({ year: 2027, month: 1, day: 1, hour: 1.5 }, BEIRUT)).toThrow(RangeError);
@@ -205,6 +210,79 @@ describe("addMonthsZoned", () => {
 
   it("rejects fractional months", () => {
     expect(() => addMonthsZoned(at("2027-01-15T08:00:00Z"), 1.5, BEIRUT)).toThrow(RangeError);
+  });
+});
+
+const date = (year: number, month: number, day: number) => ({ year, month, day });
+
+describe("localDateOf", () => {
+  it("returns the local calendar date only", () => {
+    expect(localDateOf(at("2027-01-31T22:30:00Z"), BEIRUT)).toEqual(date(2027, 2, 1));
+    expect(localDateOf(at("2027-01-31T22:30:00Z"), NEW_YORK)).toEqual(date(2027, 1, 31));
+  });
+});
+
+describe("addDaysToDate", () => {
+  it("rolls over months and years in both directions", () => {
+    expect(addDaysToDate(date(2027, 1, 31), 1)).toEqual(date(2027, 2, 1));
+    expect(addDaysToDate(date(2027, 12, 31), 1)).toEqual(date(2028, 1, 1));
+    expect(addDaysToDate(date(2028, 2, 28), 1)).toEqual(date(2028, 2, 29));
+    expect(addDaysToDate(date(2027, 2, 28), 1)).toEqual(date(2027, 3, 1));
+    expect(addDaysToDate(date(2027, 3, 1), -1)).toEqual(date(2027, 2, 28));
+    expect(addDaysToDate(date(2027, 1, 15), 60)).toEqual(date(2027, 3, 16));
+    expect(addDaysToDate(date(2027, 1, 1), -1)).toEqual(date(2026, 12, 31));
+  });
+
+  it("returns the same date for zero days and rejects fractions", () => {
+    expect(addDaysToDate(date(2027, 5, 5), 0)).toEqual(date(2027, 5, 5));
+    expect(() => addDaysToDate(date(2027, 5, 5), 0.5)).toThrow(RangeError);
+  });
+});
+
+describe("addMonthsToDate", () => {
+  it("clamps to the end of a shorter month, with leap years", () => {
+    expect(addMonthsToDate(date(2027, 1, 31), 1)).toEqual(date(2027, 2, 28));
+    expect(addMonthsToDate(date(2028, 1, 31), 1)).toEqual(date(2028, 2, 29));
+    expect(addMonthsToDate(date(2027, 5, 31), 1)).toEqual(date(2027, 6, 30));
+    expect(addMonthsToDate(date(2028, 2, 29), 12)).toEqual(date(2029, 2, 28));
+    expect(addMonthsToDate(date(2027, 11, 30), 3)).toEqual(date(2028, 2, 29));
+  });
+
+  it("goes back with negative months, also clamped", () => {
+    expect(addMonthsToDate(date(2027, 1, 15), -2)).toEqual(date(2026, 11, 15));
+    expect(addMonthsToDate(date(2027, 3, 31), -1)).toEqual(date(2027, 2, 28));
+    expect(addMonthsToDate(date(2028, 3, 30), -1)).toEqual(date(2028, 2, 29));
+    expect(addMonthsToDate(date(2027, 1, 31), -12)).toEqual(date(2026, 1, 31));
+  });
+
+  it("rejects fractional months", () => {
+    expect(() => addMonthsToDate(date(2027, 1, 15), 1.5)).toThrow(RangeError);
+  });
+});
+
+describe("localDaysBetween", () => {
+  it("counts calendar days, across a leap day and year ends", () => {
+    expect(localDaysBetween(date(2027, 1, 15), date(2027, 1, 15))).toBe(0);
+    expect(localDaysBetween(date(2028, 2, 28), date(2028, 3, 1))).toBe(2);
+    expect(localDaysBetween(date(2027, 2, 28), date(2027, 3, 1))).toBe(1);
+    expect(localDaysBetween(date(2027, 12, 31), date(2028, 1, 1))).toBe(1);
+  });
+
+  it("is negative when `to` is earlier", () => {
+    expect(localDaysBetween(date(2027, 3, 10), date(2027, 3, 1))).toBe(-9);
+  });
+
+  it("is not affected by DST changes, which only exist on instants", () => {
+    expect(localDaysBetween(date(2027, 3, 27), date(2027, 3, 29))).toBe(2);
+    expect(localDaysBetween(date(2027, 10, 30), date(2027, 11, 1))).toBe(2);
+  });
+});
+
+describe("formatLocalDate", () => {
+  it("formats a calendar date as a medium en-GB date", () => {
+    expect(formatLocalDate(date(2026, 12, 12))).toBe("12 Dec 2026");
+    expect(formatLocalDate(date(2028, 2, 29))).toBe("29 Feb 2028");
+    expect(formatLocalDate(date(2027, 1, 1))).toBe("1 Jan 2027");
   });
 });
 

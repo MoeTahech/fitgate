@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import type { OpenBaseReplacement } from "@/lib/services/memberships/rules";
 import { startOfZonedDay, type LocalDate } from "@/lib/time";
+import type { JoinablePlan, MyMembership } from "@/lib/services/memberships/queries";
 import {
   canCancelFreeze,
+  changePlanOptions,
+  closingText,
   correctionEffect,
   freezeDayCount,
   freezeDaysText,
   freezeLastDay,
+  formatPeriodEnd,
+  formatPeriodEndDay,
   pastEntry,
+  paymentCoversText,
   periodText,
   paymentHistoryLines,
   recordPaymentNotice,
@@ -59,7 +65,35 @@ describe("periodText", () => {
     );
   });
 
-  it("shows a 7-day plan's end with its time, since it ends when it started rather than at day's end", () => {
+  it("shows a midnight end as the end of the last day, not the next day", () => {
+    const text = periodText(
+      { currentPeriodStart: new Date("2026-11-26T12:37:00.000Z"), currentPeriodEnd: new Date("2026-12-26T22:00:00.000Z"), endsAtClosing: false },
+      TZ,
+      NOW,
+    );
+    expect(text).toBe("26 Nov 2026 – 26 Dec 2026, end of day");
+  });
+
+  it("shows a DST-gap midnight end as the end of the day before the gap", () => {
+    const text = periodText(
+      { currentPeriodStart: new Date("2027-02-27T12:00:00.000Z"), currentPeriodEnd: new Date("2027-03-27T22:00:00.000Z"), endsAtClosing: false },
+      TZ,
+      NOW,
+    );
+    expect(text).toBe("27 Feb 2027 – 27 Mar 2027, end of day");
+  });
+
+  it("shows a closing-time pass with a midnight end on its last day", () => {
+    const midnight = new Date("2026-12-02T22:00:00.000Z");
+    expect(periodText({ currentPeriodStart: NOW, currentPeriodEnd: midnight, endsAtClosing: true }, TZ, NOW)).toBe(
+      "Valid today until the end of the day",
+    );
+    expect(periodText({ currentPeriodStart: NOW, currentPeriodEnd: midnight, endsAtClosing: true }, TZ, at(-DAY))).toBe(
+      "2 Dec 2026, until the end of the day",
+    );
+  });
+
+  it("shows a 7-day plan's end with its time", () => {
     const text = periodText(
       { currentPeriodStart: new Date("2026-11-26T19:15:00.000Z"), currentPeriodEnd: new Date("2026-12-03T19:15:00.000Z"), endsAtClosing: false },
       TZ,
@@ -75,6 +109,50 @@ describe("periodText", () => {
       NOW,
     );
     expect(text).toBe("26 Nov 2026 – 26 Dec 2026, 14:37");
+  });
+});
+
+describe("closingText", () => {
+  it("shows the closing time", () => {
+    expect(closingText(new Date("2026-12-02T19:00:00.000Z"), TZ)).toBe("closing (21:00)");
+  });
+
+  it("shows the end of the day for an end at midnight (closing at 1440)", () => {
+    expect(closingText(new Date("2026-12-02T22:00:00.000Z"), TZ)).toBe("the end of the day");
+  });
+
+  it("shows the end of the day for a DST-gap midnight", () => {
+    expect(closingText(new Date("2027-03-27T22:00:00.000Z"), TZ)).toBe("the end of the day");
+  });
+});
+
+describe("formatPeriodEnd and formatPeriodEndDay", () => {
+  it("shows a closing-time end with its time on its own day", () => {
+    const end = new Date("2026-12-26T21:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, 23:00");
+    expect(formatPeriodEndDay(end, TZ)).toBe("26 Dec 2026");
+  });
+
+  it("shows a midnight end as the end of the day before it", () => {
+    const end = new Date("2026-12-26T22:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, end of day");
+    expect(formatPeriodEndDay(end, TZ)).toBe("26 Dec 2026");
+  });
+
+  it("shows an end at 23:59 as a time, not the end of day", () => {
+    const end = new Date("2026-12-26T21:59:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, 23:59");
+  });
+
+  it("shows a DST-gap midnight end (01:00 on 28 Mar 2027) as the end of 27 Mar", () => {
+    const end = new Date("2027-03-27T22:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("27 Mar 2027, end of day");
+    expect(formatPeriodEndDay(end, TZ)).toBe("27 Mar 2027");
+  });
+
+  it("crosses a month and year end", () => {
+    const end = new Date("2026-12-31T22:00:00.000Z");
+    expect(formatPeriodEndDay(end, TZ)).toBe("31 Dec 2026");
   });
 });
 
@@ -150,6 +228,103 @@ describe("canCancelFreeze", () => {
   });
 });
 
+describe("changePlanOptions", () => {
+  const plan = (overrides: Partial<JoinablePlan>): JoinablePlan => ({
+    id: "plan",
+    name: "Plan",
+    type: "BASE",
+    billing: "RECURRING",
+    openAccess: true,
+    classAccess: "NONE",
+    credits: null,
+    intervalMonths: 1,
+    durationDays: null,
+    durationMode: null,
+    maxMembers: 1,
+    trialKind: null,
+    priceCents: 3000,
+    currency: "USD",
+    description: null,
+    ...overrides,
+  });
+  const oneTime = { billing: "ONE_TIME", intervalMonths: null, durationDays: 1, durationMode: "CALENDAR_DAYS" } as const;
+
+  const basic = plan({ id: "basic", name: "Basic" });
+  const premium = plan({ id: "premium", name: "Premium", priceCents: 4500 });
+  const couples = plan({ id: "couples", name: "Couples Basic", maxMembers: 2 });
+  const dayPass = plan({ id: "day-pass", name: "Day Pass", ...oneTime });
+  const gymTrial = plan({ id: "gym-trial", name: "Gym Trial", trialKind: "GYM", ...oneTime });
+  const classPack = plan({ id: "pack", name: "Class Pack", type: "ADDON", billing: "ONE_TIME", intervalMonths: null });
+  const all = [basic, premium, couples, dayPass, gymTrial, classPack];
+
+  const holding = (
+    current: JoinablePlan,
+    role: "OWNER" | "PARTNER" = "OWNER",
+    source: MyMembership["source"] = "MANUAL",
+  ): Pick<MyMembership, "plan" | "seat" | "source">[] => [{ plan: current, seat: { role, joinedAt: NOW, endedAt: null }, source }];
+  const ids = (plans: readonly JoinablePlan[]) => plans.map((p) => p.id);
+
+  it("lists the other recurring base plans for an owner, never their own plan", () => {
+    expect(ids(changePlanOptions(all, holding(basic)))).toEqual(["premium", "couples"]);
+  });
+
+  it("leaves out the Day Pass, trials and add-ons", () => {
+    const options = ids(changePlanOptions(all, holding(premium)));
+    expect(options).not.toContain("day-pass");
+    expect(options).not.toContain("gym-trial");
+    expect(options).not.toContain("pack");
+  });
+
+  it("returns nothing for someone who only holds a partner seat", () => {
+    expect(changePlanOptions(all, holding(couples, "PARTNER"))).toEqual([]);
+  });
+
+  it("returns nothing for an owner whose base is a Day Pass or Gym Trial", () => {
+    expect(changePlanOptions(all, holding(dayPass))).toEqual([]);
+    expect(changePlanOptions(all, holding(gymTrial))).toEqual([]);
+  });
+
+  it("returns nothing for an online subscription, which the front desk can't switch", () => {
+    expect(changePlanOptions(all, holding(basic, "OWNER", "STRIPE"))).toEqual([]);
+  });
+
+  it("returns nothing for an owner who only holds an add-on", () => {
+    expect(changePlanOptions(all, holding(classPack))).toEqual([]);
+  });
+
+  it("returns nothing without a current membership", () => {
+    expect(changePlanOptions(all, [])).toEqual([]);
+  });
+
+  it("returns nothing when no other plan is on offer", () => {
+    expect(changePlanOptions([basic], holding(basic))).toEqual([]);
+  });
+});
+
+describe("paymentCoversText", () => {
+  // 26 Nov 2026, 14:37 in Beirut; the first period ends at closing (21:00) on 26 Dec.
+  const membershipStart = new Date("2026-11-26T12:37:00.000Z");
+  const firstEnd = new Date("2026-12-26T19:00:00.000Z");
+  const extensionEnd = new Date("2027-01-26T19:00:00.000Z");
+
+  it("starts the first payment on the membership's start day", () => {
+    expect(paymentCoversText({ periodStart: membershipStart, periodEnd: firstEnd }, membershipStart, TZ)).toBe("26 Nov 2026 – 26 Dec 2026");
+  });
+
+  it("starts an extension on the day after the previous period's last day, so no day shows twice", () => {
+    expect(paymentCoversText({ periodStart: firstEnd, periodEnd: extensionEnd }, membershipStart, TZ)).toBe("27 Dec 2026 – 26 Jan 2027");
+  });
+
+  it("starts an extension after a midnight end on that end's day", () => {
+    const midnightEnd = startOfZonedDay({ year: 2026, month: 12, day: 27 }, TZ);
+    expect(paymentCoversText({ periodStart: midnightEnd, periodEnd: extensionEnd }, membershipStart, TZ)).toBe("27 Dec 2026 – 26 Jan 2027");
+  });
+
+  it("uses the start's day without a membership", () => {
+    expect(paymentCoversText({ periodStart: firstEnd, periodEnd: extensionEnd }, null, TZ)).toBe("26 Dec 2026 – 26 Jan 2027");
+  });
+});
+
 describe("correctionEffect and refundEffectText", () => {
   const running = (status: MembershipStatus = "ACTIVE") => ({ status, currentPeriodStart: at(-40 * DAY) });
   const payment = (periodStart: Date | null) => ({ periodStart, amountCents: 3000 });
@@ -161,6 +336,12 @@ describe("correctionEffect and refundEffectText", () => {
 
   it("moves the end back to the payment's period start", () => {
     expect(correctionEffect(payment(new Date("2026-12-20T08:00:00.000Z")), running(), TZ, NOW)).toBe(
+      "The membership's end moves back to 20 Dec 2026.",
+    );
+  });
+
+  it("names the last day of a midnight period start, not the next day", () => {
+    expect(correctionEffect(payment(new Date("2026-12-20T22:00:00.000Z")), running(), TZ, NOW)).toBe(
       "The membership's end moves back to 20 Dec 2026.",
     );
   });

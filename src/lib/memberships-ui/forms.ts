@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TrialKind } from "@/generated/prisma/enums";
+import { FreezeCategory, TrialKind } from "@/generated/prisma/enums";
 import { emailSchema, fieldErrors } from "@/lib/auth/schemas";
 import { centsToAmountInput, formatMoney, parseAmountToCents } from "@/lib/money";
 import {
@@ -11,7 +11,7 @@ import {
   referenceSchema,
   userIdSchema,
 } from "@/lib/services/memberships/schemas";
-import type { LocalDate } from "@/lib/time";
+import { localDaysBetween } from "@/lib/time";
 
 export type { ActionOutcome as ActionResult } from "@/components/action-results";
 
@@ -49,18 +49,22 @@ const flagField = z
 
 export const startTrialFormSchema = z.object({ kind: z.enum(TrialKind, RELOAD_MESSAGE) });
 
-/** Whole local days from `from` to `to` (0 on the same day, negative when `to` is earlier). */
-export function localDaysBetween(from: LocalDate, to: LocalDate): number {
-  return (Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day)) / 86_400_000;
-}
-
 /**
- * The freeze request: whole local days `firstDay` to `lastDay`, inclusive, 1 to 30 days. The
- * earliest start depends on the gym's clock; the form sets it as `min`, and the service checks it.
+ * The freeze request: whole local days `firstDay` to `lastDay`, inclusive, 1 to 30 days, and a
+ * reason category. The earliest start depends on the gym's clock; the form sets it as `min`, and
+ * the service checks it.
  */
 export const freezeRequestFormSchema = z
-  .object({ membershipId: idField, firstDay: dateField, lastDay: dateField })
-  .superRefine(({ firstDay, lastDay }, ctx) => {
+  .object({
+    membershipId: idField,
+    firstDay: dateField,
+    lastDay: dateField,
+    category: z.enum(FreezeCategory, "Choose a reason"),
+  })
+  .superRefine((value, ctx) => {
+    // Zod runs this even when a date field failed: compare only two parsed dates.
+    const { firstDay, lastDay }: Partial<typeof value> = value;
+    if (!firstDay || !lastDay) return;
     const span = localDaysBetween(firstDay, lastDay);
     if (span < 0) {
       ctx.addIssue({ code: "custom", path: ["lastDay"], message: "The last day can't be before the first day" });

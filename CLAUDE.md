@@ -16,6 +16,7 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Windows PowerShell 5.1 reads UTF-8 files without a BOM as ANSI, so
   `Get-Content`/`Set-Content` round-trips corrupt non-ASCII text (e.g. `…`).
   Edit files with editor tools, not PowerShell read/write.
+- Edit files only with the Edit/Write tools, never with Python or shell one-liners.
 
 ## Stack
 - Next.js (App Router, `src/` dir) + TypeScript strict + Tailwind v4
@@ -78,8 +79,10 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Integration tests hit real local services: Redis through SRH (use a unique key
   prefix) and Mailpit (`tests/support/mailpit.ts`). Requests to Better Auth go
   through the route handler with a random `x-forwarded-for` so per-IP limits
-  don't collide across runs. Factories in `tests/support/factories.ts` (plan presets,
-  `createOwnedMembership`); `expectMembershipError` in `tests/support/membership-errors.ts`.
+  don't collide across runs. Factories in `tests/support/factories.ts` (plan presets, e.g.
+  `createThreeMonthPlan` (30 freeze days) and `createYearlyPlan` (60); `createPlan` defaults to
+  `maxFreezeDaysPerYear: 0`, so freeze tests use one of those; `createFreeze` takes a `category`,
+  default `OTHER`; `createOwnedMembership`); `expectMembershipError` in `tests/support/membership-errors.ts`.
 - Time-dependent tests fake only `Date`: `vi.useFakeTimers({ toFake: ["Date"] })` +
   `vi.setSystemTime(...)`, restored with `vi.useRealTimers()` in `afterEach`.
 - Code that calls `requireUser`/`requireRole` is tested by mocking `@/lib/auth/session` with the
@@ -106,7 +109,13 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Memberships: `src/lib/services/memberships/`. `rules.ts` pure rules (usability, overdue,
   periods, `freezeDisplayStatus`, `remainingUsableDays`, and `openBaseReplacement`: decision 13's
   supersede/switch/conflict outcome, shared by `resolveOpenBase` and the record-payment read
-  model); `internal.ts` shared transaction helpers for the membership services only
+  model). Period ends are end-of-day: `periodEndOn(lastDay, clock)` is the closing time of a local
+  day (the start of the next day when closed), `periodLastDay(end, tz)` the local day of `end - 1 ms`
+  (a midnight end maps to the day before). `computePeriod`, `extendPeriod` and `shiftPeriodEnd(end,
+  days, clock)` (negative `days` moves back) all go through them: extensions and freeze shifts move
+  whole days from `periodLastDay`, never by milliseconds. Freeze cap helpers: `freezeLocalDays`,
+  `freezeCapWindowStart`, `freezeDaysInWindow`, `freezeDaysLeft`. `partnerAvailableFrom` and
+  `PARTNER_CHANGE_COOLDOWN_DAYS` (15) give the partner cooldown. `internal.ts` shared transaction helpers for the membership services only
   (`lockUsers`/`lockMembership`, `requireActiveAdmin`, `authorizeOwnerOrAdmin`, `getGymClock`,
   overdue cleanup and `endIfOverdue`, `endMembership`, `resolveOpenBase`, `consumeRateLimit`); `errors.ts` `MembershipError(code, details?)` and
   `toMembershipError`, which maps backstop unique-index violations to domain codes;
@@ -114,11 +123,17 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   or URL; `referenceSchema`, `manualPaymentMethodSchema`); `manual.ts` manual create/extend;
   `corrections.ts` void and manual refund of manual payments (`correctionOptions` reports which
   corrections a payment accepts); `freezes.ts` request, approve,
-  reject, cancel (approval shifts the period end and valid payment periods; cancel undoes it);
+  reject, cancel (a request needs a `category`, never stored in audit details; the plan's
+  `maxFreezeDaysPerYear` is the cap: 0 is `FREEZE_NOT_ON_PLAN`, and approved plus completed freeze
+  days in the 12 months ending on the new freeze's last day plus the new ones over it is
+  `FREEZE_LIMIT_REACHED { daysLeft, capDays }`, both checked at request and again at approval;
+  approval shifts the period end and valid payment periods; cancel undoes it);
   `trials.ts` `startTrial` (rate limited per user and IP before its transaction) and the
   read-only `trialEligibility`, which share one check and report the same codes; `invites.ts`
   couples invites (create/resend share the `membershipInvite` limit; send the email with
-  `sendMembershipInvite` after commit), accept, remove partner, leave, and the public
+  `sendMembershipInvite` after commit; create, resend and accept refuse a membership still in its
+  partner cooldown with `PARTNER_COOLDOWN { availableFrom }`, and an accept refusal leaves the invite
+  pending), accept, remove partner, leave, and the public
   `findMembershipInviteByToken` for `/invite/membership/[token]`. Accept failures that record a
   change (invite found expired, overdue membership ended) commit it, then throw.
   `queries.ts` read models for pages: member (`getMyMemberships`, `getMyTrialEligibility`,
@@ -127,7 +142,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `requireRole("ADMIN")` first, works out display status from stored dates via the rules (SQL
   status filters mirror `effectiveStatus`), never writes, and returns the gym `timeZone`.
   `getPaymentCurrency(paymentId)` (admin) gives the refund action a payment's currency; the form
-  never sends it.
+  never sends it. The member read model reports `freezeRequest` (`available` with `daysLeft`, a
+  lower bound, and `capDays`; `not_on_plan`; `no_days_left`), `partnerAvailableFrom` (null when the
+  cooldown outlasts the period: `partnerCooldownOutlastsPeriod`) and `canInvite`; a freeze's `category` is null for a partner.
 - Membership pages: member `/account/membership` and admin `/admin/members[/[userId]]`,
   `/admin/memberships[/[id]]`, `/admin/payments`. A page's data component sits in a sibling file
   (`members-list.tsx`, …) because `page.tsx` may only export what Next allows. `admin/layout.tsx`
@@ -150,8 +167,12 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   be a function, built after the admin check from server-side data (the refund schema uses
   `getPaymentCurrency`). An error on a field not in `visibleFields` (a stale id) becomes the
   message; `refreshOnError` refreshes a stale page. Invite emails go out after commit.
-- `src/lib/memberships-ui/` (client-safe): `labels.ts`; `display.ts` (period, freeze and
-  correction text, record-payment notice, `paymentHistoryLines`: recorder, reference, note,
+- `src/lib/memberships-ui/` (client-safe): `labels.ts` (incl. `FREEZE_CATEGORY_LABELS`); `display.ts`
+  (period, freeze and correction text, record-payment notice; show a period end only through
+  `formatPeriodEnd`/`formatPeriodEndDay`, never `formatDay(end)`, since a midnight end would show
+  the next day, and a payment's covered days only through `paymentCoversText`, which starts an
+  extension on the day after the previous end; `changePlanOptions` for the member page's
+  change-plan hint (owned manual recurring base only); `paymentHistoryLines`: recorder, reference, note,
   void/refund who/when/why, admin pages only); `messages.ts` (typed `Record` per audience over
   every `MembershipErrorCode`, so a new code fails `tsc`); `forms.ts` (schemas shared by client
   and server, `ActionResult`); `use-membership-form.ts` (`useMembershipForm(action, schema)` for
@@ -185,7 +206,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Crypto: `generateToken`, `sha256`, `keyedHash(purpose, value)` from `src/lib/crypto.ts`.
 - Time zones: all zone math and local-time display go through `src/lib/time.ts`
   (`zonedParts`, `zonedToInstant`, `addDaysZoned`, `addMonthsZoned`, `startOfZonedDay`,
-  `localMinutes`, `localElapsedMs`, `formatLocal`, `formatLocalTime`). New code does no ad-hoc offset
+  `localMinutes`, `localElapsedMs`, `formatLocal`, `formatLocalTime`). Calendar-date math on a
+  `LocalDate`: `addDaysToDate`, `addMonthsToDate` (clamped), `localDaysBetween`, `localDateOf`
+  (instant to date), `formatLocalDate` ("12 Dec 2026"). New code does no ad-hoc offset
   arithmetic and builds no own `Intl.DateTimeFormat`. DST gaps resolve forward, overlaps
   to the earlier instant.
 - UI: design tokens in `src/app/globals.css` (`:root` light, shipped; `.dark` defined, applied

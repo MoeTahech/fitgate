@@ -4,12 +4,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { TrialKind } from "@/generated/prisma/client";
 import { ActionResults, ActionResultsProvider } from "@/components/action-results";
 import { requirePageUser } from "@/lib/auth/session";
-import { formatDay } from "@/lib/memberships-ui/display";
+import { changePlanOptions, closingText, formatPeriodEndDay } from "@/lib/memberships-ui/display";
 import { TRIAL_KIND_LABELS } from "@/lib/memberships-ui/labels";
 import { formatMoney } from "@/lib/money";
 import { getMyMemberships, getMyTrialEligibility, listJoinablePlans, type JoinablePlan } from "@/lib/services/memberships/queries";
 import type { TrialEligibility } from "@/lib/services/memberships/trials";
-import { formatLocalTime } from "@/lib/time";
 import { StartTrialButton } from "./membership-actions";
 import { MembershipCard } from "./membership-card";
 import { PastMemberships, PaymentHistory } from "./membership-history";
@@ -26,7 +25,7 @@ function visibleTrials(trials: Record<TrialKind, TrialEligibility>): TrialOffer[
   );
 }
 
-function trialCopy(kind: TrialKind, eligibility: TrialEligibility, timeZone: string) {
+export function trialCopy(kind: TrialKind, eligibility: TrialEligibility, timeZone: string) {
   const label = TRIAL_KIND_LABELS[kind];
   if (!eligibility.eligible) {
     return {
@@ -38,20 +37,20 @@ function trialCopy(kind: TrialKind, eligibility: TrialEligibility, timeZone: str
     };
   }
   if (kind === "GYM") {
-    const closing = formatLocalTime(eligibility.endsAt, timeZone);
+    const until = closingText(eligibility.endsAt, timeZone);
     return {
-      summary: `Train today, free. Valid today until closing (${closing}); it can be used once.`,
-      dialog: { title: `Start your ${label} now?`, description: `It's valid today until closing (${closing}) and can be used once.` },
+      summary: `Train today, free. Valid today until ${until}; it can be used once.`,
+      dialog: { title: `Start your ${label} now?`, description: `It's valid today until ${until} and can be used once.` },
     };
   }
-  const until = formatDay(eligibility.endsAt, timeZone);
+  const until = formatPeriodEndDay(eligibility.endsAt, timeZone);
   return {
     summary: `1 class credit, valid 7 days (until ${until}). It can be used once.`,
     dialog: { title: `Start your ${label} now?`, description: `You get 1 class credit, valid 7 days (until ${until}). It can be used once.` },
   };
 }
 
-function TrialCards({ offers, timeZone }: { offers: readonly TrialOffer[]; timeZone: string }) {
+export function TrialCards({ offers, timeZone }: { offers: readonly TrialOffer[]; timeZone: string }) {
   if (offers.length === 0) return null;
   return (
     <section>
@@ -80,6 +79,26 @@ function TrialCards({ offers, timeZone }: { offers: readonly TrialOffer[]; timeZ
   );
 }
 
+function PlanList({ plans }: { plans: readonly JoinablePlan[] }) {
+  return (
+    <Card>
+      <CardContent>
+        <ul className="flex flex-col gap-4">
+          {plans.map((plan) => (
+            <li key={plan.id} className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <span className="font-medium wrap-anywhere">{plan.name}</span>
+                <span className="text-muted-foreground">{formatMoney(plan.priceCents, plan.currency)}</span>
+              </div>
+              {plan.description ? <p className="text-sm text-muted-foreground wrap-anywhere">{plan.description}</p> : null}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}
+
 function JoinAtFrontDesk({ plans }: { plans: readonly JoinablePlan[] }) {
   return (
     <section>
@@ -87,22 +106,22 @@ function JoinAtFrontDesk({ plans }: { plans: readonly JoinablePlan[] }) {
       {plans.length === 0 ? (
         <EmptyState title="No plans on offer right now" description="Ask at the front desk about joining." />
       ) : (
-        <Card>
-          <CardContent>
-            <ul className="flex flex-col gap-4">
-              {plans.map((plan) => (
-                <li key={plan.id} className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-                    <span className="font-medium wrap-anywhere">{plan.name}</span>
-                    <span className="text-muted-foreground">{formatMoney(plan.priceCents, plan.currency)}</span>
-                  </div>
-                  {plan.description ? <p className="text-sm text-muted-foreground wrap-anywhere">{plan.description}</p> : null}
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
+        <PlanList plans={plans} />
       )}
+    </section>
+  );
+}
+
+/** The other plans a member can switch to, from `changePlanOptions`; nothing when there are none. */
+export function ChangePlanHint({ plans }: { plans: readonly JoinablePlan[] }) {
+  if (plans.length === 0) return null;
+  return (
+    <section>
+      <SectionHeader
+        title="Change plan"
+        description="To change plan, visit the front desk. Days left on your current plan aren't refunded."
+      />
+      <PlanList plans={plans} />
     </section>
   );
 }
@@ -139,7 +158,7 @@ export async function MembershipView() {
           </section>
         )}
         <TrialCards offers={offers} timeZone={timeZone} />
-        {hasBase ? null : <JoinAtFrontDesk plans={plans} />}
+        {hasBase ? <ChangePlanHint plans={changePlanOptions(plans, current)} /> : <JoinAtFrontDesk plans={plans} />}
         <PaymentHistory payments={payments} timeZone={timeZone} />
         <PastMemberships memberships={past} timeZone={timeZone} now={now} />
       </div>

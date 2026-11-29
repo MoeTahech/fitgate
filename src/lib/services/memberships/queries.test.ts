@@ -1,8 +1,9 @@
 import { randomInt } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Role } from "@/generated/prisma/client";
+import type { FreezeCategory, Role } from "@/generated/prisma/client";
 import { AuthError, type SessionUser } from "@/lib/auth/guards";
 import { db } from "@/lib/db";
+import { startOfZonedDay } from "@/lib/time";
 import { resetDatabase } from "../../../../tests/support/database";
 import {
   createClassPackPlan,
@@ -15,7 +16,9 @@ import {
   createOwnedMembership,
   createPlan,
   createSeat,
+  createThreeMonthPlan,
   createUser,
+  createYearlyPlan,
 } from "../../../../tests/support/factories";
 import { refundPayment, voidPayment } from "./corrections";
 import { approveFreeze, requestFreeze } from "./freezes";
@@ -47,13 +50,16 @@ const DAY = 24 * HOUR;
 
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2). The gym is open 06:00-22:00 every day.
 const NOW = new Date("2026-12-02T08:00:00.000Z");
-const ONE_MONTH_LATER = new Date("2027-01-02T08:00:00.000Z");
-const TWO_MONTHS_LATER = new Date("2027-02-02T08:00:00.000Z");
+// Periods end at closing time (22:00) on their last day.
+const ONE_MONTH_LATER = new Date("2027-01-02T20:00:00.000Z");
+const TWO_MONTHS_LATER = new Date("2027-02-02T20:00:00.000Z");
+const THREE_MONTHS_LATER = new Date("2027-03-02T20:00:00.000Z");
 // Local midnight starting Friday 4 December (the earliest freeze start from NOW).
 const DEC_4 = new Date("2026-12-03T22:00:00.000Z");
 const MISSING_ID = "0190f2a0-0000-7000-8000-000000000000";
 
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
+const localMidnight = (year: number, month: number, day: number) => startOfZonedDay({ year, month, day }, "Asia/Beirut");
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -193,20 +199,25 @@ describe("getMyMemberships", () => {
     expect(partnerView.payments).toEqual([]);
   });
 
-  it("shows a partner the approved freeze but not the owner's requests", async () => {
-    const plan = await createCouplesPlan();
+  it("shows a partner the approved freeze but not the owner's requests, and the reason only to the owner", async () => {
+    const plan = await createCouplesPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 30 });
     const { admin, member: owner, membershipId } = await manualMembership({ plan });
     const partner = await createUser();
     await createSeat(membershipId, partner.id, { role: "PARTNER" });
-    const requested = await requestFreeze({ userId: owner.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10" });
+    const requested = await requestFreeze({ userId: owner.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "TRAVEL" });
 
     signInAs(partner);
     expect((await getMyMemberships()).current[0].freezes).toEqual([]);
 
     await approveFreeze({ actorId: admin.id, freezeId: requested.freezeId });
-    expect((await getMyMemberships()).current[0].freezes).toEqual([
-      { id: requested.freezeId, status: "APPROVED", startsAt: DEC_4, endsAt: requested.endsAt, reason: null },
+    const partnerView = (await getMyMemberships()).current[0];
+    expect(partnerView.freezes).toEqual([
+      { id: requested.freezeId, status: "APPROVED", startsAt: DEC_4, endsAt: requested.endsAt, category: null, reason: null },
     ]);
+    expect(JSON.stringify(partnerView)).not.toContain("TRAVEL");
+
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0].freezes).toEqual([expect.objectContaining({ id: requested.freezeId, category: "TRAVEL" })]);
   });
 
   it("lists a membership under past once the person's seat on it has ended", async () => {
@@ -254,13 +265,63 @@ describe("getMyMemberships", () => {
     expect((await getMyMemberships()).current[0].pendingInvite).toBeNull();
   });
 
+  it("shows the owner when a new partner can join during the cooldown, with no invite offered", async () => {
+    const plan = await createCouplesPlan();
+    const { member: owner, membershipId } = await manualMembership({ plan });
+    const former = await createUser();
+    await createSeat(membershipId, former.id, { role: "PARTNER", joinedAt: at(-2 * HOUR), endedAt: at(-HOUR) });
+
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({
+      partnerAvailableFrom: localMidnight(2026, 12, 17),
+      partnerCooldownOutlastsPeriod: false,
+      canInvite: false,
+    });
+
+    signInAs(former);
+    expect((await getMyMemberships()).past[0]).toMatchObject({ id: membershipId, partnerAvailableFrom: null, canInvite: false });
+
+    vi.setSystemTime(localMidnight(2026, 12, 17));
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: true });
+  });
+
+  it("reports a partner cooldown that outlasts the membership's period without its date", async () => {
+    const owner = await createUser();
+    // The cooldown runs to 17 December; the period ends at closing on 10 December.
+    const membership = await createOwnedMembership(owner, await createCouplesPlan(), {
+      startsAt: at(-20 * DAY),
+      currentPeriodEnd: new Date("2026-12-10T20:00:00.000Z"),
+    });
+    const former = await createUser();
+    await createSeat(membership.id, former.id, { role: "PARTNER", joinedAt: at(-2 * HOUR), endedAt: at(-HOUR) });
+
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({
+      id: membership.id,
+      partnerAvailableFrom: null,
+      partnerCooldownOutlastsPeriod: true,
+      canInvite: false,
+    });
+  });
+
+  it("reports no partner cooldown on a single plan or without partner history", async () => {
+    const single = await manualMembership();
+    signInAs(single.member);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: false });
+
+    const shared = await manualMembership({ plan: await createCouplesPlan(), admin: single.admin });
+    signInAs(shared.member);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: true });
+  });
+
   it("offers a freeze request from the day after tomorrow until one is open, and shows a lapsed request as cancelled", async () => {
-    const { member, membershipId } = await manualMembership();
+    const { member, membershipId } = await manualMembership({ plan: await createThreeMonthPlan() });
 
     signInAs(member);
-    expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ earliestStart: DEC_4 });
+    expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ state: "available", earliestStart: DEC_4, daysLeft: 30, capDays: 30 });
 
-    const requested = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10" });
+    const requested = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-10", category: "OTHER" });
     const pending = (await getMyMemberships()).current[0];
     expect(pending.freezeRequest).toBeNull();
     expect(pending.freezes).toEqual([expect.objectContaining({ id: requested.freezeId, status: "REQUESTED" })]);
@@ -268,7 +329,40 @@ describe("getMyMemberships", () => {
     vi.setSystemTime(DEC_4);
     const lapsed = (await getMyMemberships()).current[0];
     expect(lapsed.freezes).toEqual([expect.objectContaining({ id: requested.freezeId, status: "CANCELLED" })]);
-    expect(lapsed.freezeRequest).not.toBeNull();
+    expect(lapsed.freezeRequest).toMatchObject({ state: "available" });
+  });
+
+  it("reports the plan's freeze days left for a freeze ending on the earliest start day, over the 30 a single freeze may last", async () => {
+    const member = await createUser();
+    const threeMonths = await createOwnedMembership(member, await createThreeMonthPlan(), { startsAt: at(-200 * DAY), currentPeriodEnd: at(60 * DAY) });
+    // 10 days inside the 12 months ending on 4 December 2026, and 5 before them.
+    await createFreeze(threeMonths.id, member.id, { status: "COMPLETED", startsAt: localMidnight(2026, 6, 1), endsAt: localMidnight(2026, 6, 11) });
+    await createFreeze(threeMonths.id, member.id, { status: "COMPLETED", startsAt: localMidnight(2025, 11, 30), endsAt: localMidnight(2025, 12, 5) });
+
+    signInAs(member);
+    expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ state: "available", earliestStart: DEC_4, daysLeft: 20, capDays: 30 });
+
+    const yearly = await manualMembership({ plan: await createYearlyPlan() });
+    signInAs(yearly.member);
+    expect((await getMyMemberships()).current[0].freezeRequest).toMatchObject({ state: "available", daysLeft: 60, capDays: 60 });
+  });
+
+  it("tells the owner when the plan has no freezes or the cap is used up", async () => {
+    const monthly = await manualMembership();
+    signInAs(monthly.member);
+    expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ state: "not_on_plan" });
+
+    const member = await createUser();
+    const membership = await createOwnedMembership(member, await createThreeMonthPlan(), { startsAt: at(-200 * DAY), currentPeriodEnd: at(60 * DAY) });
+    await createFreeze(membership.id, member.id, { status: "COMPLETED", startsAt: localMidnight(2026, 9, 1), endsAt: localMidnight(2026, 10, 1) });
+    signInAs(member);
+    expect((await getMyMemberships()).current[0].freezeRequest).toEqual({ state: "no_days_left", capDays: 30 });
+
+    const couples = await manualMembership({ plan: await createCouplesPlan() });
+    const partner = await createUser();
+    await createSeat(couples.membershipId, partner.id, { role: "PARTNER" });
+    signInAs(partner);
+    expect((await getMyMemberships()).current[0].freezeRequest).toBeNull();
   });
 
   it("shows the credit balance on credit plans and the closing-time end of a Day Pass", async () => {
@@ -308,13 +402,20 @@ describe("listJoinablePlans and getMyTrialEligibility", () => {
 describe("listPendingFreezes", () => {
   it("lists requested freezes that haven't started, soonest first, and hides a request whose start has passed", async () => {
     const admin = await createUser({ role: "ADMIN" });
-    const soon = await manualMembership({ admin });
-    const later = await manualMembership({ admin });
-    const approved = await manualMembership({ admin });
+    const plan = await createThreeMonthPlan({ name: "Basic 3 months" });
+    const soon = await manualMembership({ admin, plan });
+    const later = await manualMembership({ admin, plan });
+    const approved = await manualMembership({ admin, plan });
+    const freeze = (
+      owner: { member: { id: string }; membershipId: string },
+      firstDay: string,
+      lastDay: string,
+      category: FreezeCategory = "OTHER",
+    ) => requestFreeze({ userId: owner.member.id, membershipId: owner.membershipId, firstDay, lastDay, category });
 
-    const stale = await requestFreeze({ userId: soon.member.id, membershipId: soon.membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05" });
-    const open = await requestFreeze({ userId: later.member.id, membershipId: later.membershipId, firstDay: "2026-12-17", lastDay: "2026-12-20" });
-    const decided = await requestFreeze({ userId: approved.member.id, membershipId: approved.membershipId, firstDay: "2026-12-10", lastDay: "2026-12-12" });
+    const stale = await freeze(soon, "2026-12-04", "2026-12-05", "TRAVEL");
+    const open = await freeze(later, "2026-12-17", "2026-12-20");
+    const decided = await freeze(approved, "2026-12-10", "2026-12-12");
     await approveFreeze({ actorId: admin.id, freezeId: decided.freezeId });
 
     signInAs(admin);
@@ -322,10 +423,11 @@ describe("listPendingFreezes", () => {
     expect((await listPendingFreezes()).freezes[0]).toMatchObject({
       membershipId: soon.membershipId,
       owner: { id: soon.member.id, name: "Member" },
-      planName: "Basic",
+      planName: "Basic 3 months",
       startsAt: DEC_4,
+      category: "TRAVEL",
       requestedAt: NOW,
-      currentPeriodEnd: ONE_MONTH_LATER,
+      currentPeriodEnd: THREE_MONTHS_LATER,
     });
 
     vi.setSystemTime(DEC_4);
@@ -486,10 +588,10 @@ describe("getMembershipDetail", () => {
   });
 
   it("shows display statuses of invites and freezes, and the audit trail of the membership and its rows", async () => {
-    const plan = await createCouplesPlan();
+    const plan = await createCouplesPlan({ intervalMonths: 3, maxFreezeDaysPerYear: 30 });
     const { admin, member, membershipId, paymentId } = await manualMembership({ plan });
     const invite = await createMembershipInvite(membershipId, member.id, { createdAt: at(-8 * DAY), expiresAt: at(-DAY) });
-    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05" });
+    const freeze = await requestFreeze({ userId: member.id, membershipId, firstDay: "2026-12-04", lastDay: "2026-12-05", category: "WORK" });
     await extendManualMembership({ actorId: admin.id, membershipId, method: "CASH" });
     vi.setSystemTime(DEC_4);
 
@@ -497,7 +599,9 @@ describe("getMembershipDetail", () => {
     const detail = await getMembershipDetail(membershipId);
 
     expect(detail?.invites).toEqual([expect.objectContaining({ id: invite.id, status: "EXPIRED", revokedBySystem: false })]);
-    expect(detail?.freezes).toEqual([expect.objectContaining({ id: freeze.freezeId, status: "CANCELLED", requestedByName: "Member" })]);
+    expect(detail?.freezes).toEqual([
+      expect.objectContaining({ id: freeze.freezeId, status: "CANCELLED", category: "WORK", requestedByName: "Member" }),
+    ]);
     const trail = detail!.audit.map((row) => `${row.action}:${row.targetType}`);
     expect(trail).toEqual(
       expect.arrayContaining([
@@ -560,7 +664,8 @@ describe("getMemberDetail", () => {
       membershipId: expect.any(String),
       planName: "Basic",
       seatRole: "OWNER",
-      remainingDays: 31,
+      // 10:00 on 2 December to 22:00 on 2 January: 31.5 days, rounded up.
+      remainingDays: 32,
       hasPartner: false,
     });
     expect(await outcomes()).toEqual({
