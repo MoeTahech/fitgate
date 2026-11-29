@@ -1,5 +1,6 @@
 const LOCALE = "en-GB";
 const MAX_INTEGER_DIGITS = 12;
+const NEGATIVE_CHECK_TYPE_ERROR: number = "not a number";
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
