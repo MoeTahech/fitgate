@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { TrialKind } from "@/generated/prisma/client";
 import { ActionResults, ActionResultsProvider } from "@/components/action-results";
 import { requirePageUser } from "@/lib/auth/session";
-import { formatDay } from "@/lib/memberships-ui/display";
+import { formatPeriodEndDay } from "@/lib/memberships-ui/display";
 import { TRIAL_KIND_LABELS } from "@/lib/memberships-ui/labels";
 import { formatMoney } from "@/lib/money";
 import { getMyMemberships, getMyTrialEligibility, listJoinablePlans, type JoinablePlan } from "@/lib/services/memberships/queries";
@@ -44,7 +44,7 @@ function trialCopy(kind: TrialKind, eligibility: TrialEligibility, timeZone: str
       dialog: { title: `Start your ${label} now?`, description: `It's valid today until closing (${closing}) and can be used once.` },
     };
   }
-  const until = formatDay(eligibility.endsAt, timeZone);
+  const until = formatPeriodEndDay(eligibility.endsAt, timeZone);
   return {
     summary: `1 class credit, valid 7 days (until ${until}). It can be used once.`,
     dialog: { title: `Start your ${label} now?`, description: `You get 1 class credit, valid 7 days (until ${until}). It can be used once.` },

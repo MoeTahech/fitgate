@@ -1,8 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatDay } from "@/lib/memberships-ui/display";
+import { formatPeriodEnd } from "@/lib/memberships-ui/display";
 import { formatMoney } from "@/lib/money";
 import type { ExtensionPreview } from "@/lib/services/memberships/queries";
-import { formatLocalTime } from "@/lib/time";
 import { ExtendForm } from "./extend-form";
 
 /** "Extend to {new end} for {price}", with the payment form. */
@@ -17,7 +16,7 @@ export function ExtendCard({
   extension: ExtensionPreview;
   timeZone: string;
 }) {
-  const newEnd = `${formatDay(extension.newEnd, timeZone)}, ${formatLocalTime(extension.newEnd, timeZone)}`;
+  const newEnd = formatPeriodEnd(extension.newEnd, timeZone);
   return (
     <Card>
       <CardHeader>

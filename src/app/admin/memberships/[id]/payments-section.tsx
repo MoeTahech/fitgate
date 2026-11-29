@@ -3,7 +3,7 @@ import { EmptyState } from "@/components/empty-state";
 import { SectionHeader } from "@/components/page-header";
 import { PaymentStatusBadge } from "@/components/status-badge";
 import type { MembershipStatus } from "@/generated/prisma/client";
-import { correctionEffect, formatDay, paymentHistoryLines } from "@/lib/memberships-ui/display";
+import { correctionEffect, formatDay, formatPeriodEndDay, paymentHistoryLines } from "@/lib/memberships-ui/display";
 import { PAYMENT_METHOD_LABELS } from "@/lib/memberships-ui/labels";
 import { formatMoney } from "@/lib/money";
 import type { MembershipDetailPayment } from "@/lib/services/memberships/queries";
@@ -27,7 +27,7 @@ function PaymentSummary({ payment, timeZone }: { payment: MembershipDetailPaymen
       </p>
       {payment.periodStart && payment.periodEnd ? (
         <p className="text-muted-foreground">
-          Covers {formatDay(payment.periodStart, timeZone)} – {formatDay(payment.periodEnd, timeZone)}
+          Covers {formatDay(payment.periodStart, timeZone)} – {formatPeriodEndDay(payment.periodEnd, timeZone)}
         </p>
       ) : null}
     </div>

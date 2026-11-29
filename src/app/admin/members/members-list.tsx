@@ -6,7 +6,7 @@ import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { requirePageUser } from "@/lib/auth/session";
-import { formatDay } from "@/lib/memberships-ui/display";
+import { formatDay, formatPeriodEndDay } from "@/lib/memberships-ui/display";
 import { listMembers, parseListPage, type BaseSummary } from "@/lib/services/memberships/queries";
 
 type SearchParams = PageProps<"/admin/members">["searchParams"];
@@ -26,7 +26,7 @@ function BaseMembership({ base, timeZone }: { base: BaseSummary | null; timeZone
       ? "Partner seat"
       : base.endedAt
         ? `Ended ${formatDay(base.endedAt, timeZone)}`
-        : `Until ${formatDay(base.currentPeriodEnd, timeZone)}`;
+        : `Until ${formatPeriodEndDay(base.currentPeriodEnd, timeZone)}`;
   return (
     <>
       <p className="flex flex-wrap items-center gap-2">

@@ -8,6 +8,8 @@ import {
   freezeDayCount,
   freezeDaysText,
   freezeLastDay,
+  formatPeriodEnd,
+  formatPeriodEndDay,
   pastEntry,
   periodText,
   paymentHistoryLines,
@@ -59,7 +61,35 @@ describe("periodText", () => {
     );
   });
 
-  it("shows a 7-day plan's end with its time, since it ends when it started rather than at day's end", () => {
+  it("shows a midnight end as the end of the last day, not the next day", () => {
+    const text = periodText(
+      { currentPeriodStart: new Date("2026-11-26T12:37:00.000Z"), currentPeriodEnd: new Date("2026-12-26T22:00:00.000Z"), endsAtClosing: false },
+      TZ,
+      NOW,
+    );
+    expect(text).toBe("26 Nov 2026 – 26 Dec 2026, end of day");
+  });
+
+  it("shows a DST-gap midnight end as the end of the day before the gap", () => {
+    const text = periodText(
+      { currentPeriodStart: new Date("2027-02-27T12:00:00.000Z"), currentPeriodEnd: new Date("2027-03-27T22:00:00.000Z"), endsAtClosing: false },
+      TZ,
+      NOW,
+    );
+    expect(text).toBe("27 Feb 2027 – 27 Mar 2027, end of day");
+  });
+
+  it("shows a closing-time pass with a midnight end on its last day", () => {
+    const midnight = new Date("2026-12-02T22:00:00.000Z");
+    expect(periodText({ currentPeriodStart: NOW, currentPeriodEnd: midnight, endsAtClosing: true }, TZ, NOW)).toBe(
+      "Valid today until the end of the day",
+    );
+    expect(periodText({ currentPeriodStart: NOW, currentPeriodEnd: midnight, endsAtClosing: true }, TZ, at(-DAY))).toBe(
+      "2 Dec 2026, until the end of the day",
+    );
+  });
+
+  it("shows a 7-day plan's end with its time", () => {
     const text = periodText(
       { currentPeriodStart: new Date("2026-11-26T19:15:00.000Z"), currentPeriodEnd: new Date("2026-12-03T19:15:00.000Z"), endsAtClosing: false },
       TZ,
@@ -75,6 +105,36 @@ describe("periodText", () => {
       NOW,
     );
     expect(text).toBe("26 Nov 2026 – 26 Dec 2026, 14:37");
+  });
+});
+
+describe("formatPeriodEnd and formatPeriodEndDay", () => {
+  it("shows a closing-time end with its time on its own day", () => {
+    const end = new Date("2026-12-26T21:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, 23:00");
+    expect(formatPeriodEndDay(end, TZ)).toBe("26 Dec 2026");
+  });
+
+  it("shows a midnight end as the end of the day before it", () => {
+    const end = new Date("2026-12-26T22:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, end of day");
+    expect(formatPeriodEndDay(end, TZ)).toBe("26 Dec 2026");
+  });
+
+  it("shows an end at 23:59 as a time, not the end of day", () => {
+    const end = new Date("2026-12-26T21:59:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("26 Dec 2026, 23:59");
+  });
+
+  it("shows a DST-gap midnight end (01:00 on 28 Mar 2027) as the end of 27 Mar", () => {
+    const end = new Date("2027-03-27T22:00:00.000Z");
+    expect(formatPeriodEnd(end, TZ)).toBe("27 Mar 2027, end of day");
+    expect(formatPeriodEndDay(end, TZ)).toBe("27 Mar 2027");
+  });
+
+  it("crosses a month and year end", () => {
+    const end = new Date("2026-12-31T22:00:00.000Z");
+    expect(formatPeriodEndDay(end, TZ)).toBe("31 Dec 2026");
   });
 });
 
@@ -161,6 +221,12 @@ describe("correctionEffect and refundEffectText", () => {
 
   it("moves the end back to the payment's period start", () => {
     expect(correctionEffect(payment(new Date("2026-12-20T08:00:00.000Z")), running(), TZ, NOW)).toBe(
+      "The membership's end moves back to 20 Dec 2026.",
+    );
+  });
+
+  it("names the last day of a midnight period start, not the next day", () => {
+    expect(correctionEffect(payment(new Date("2026-12-20T22:00:00.000Z")), running(), TZ, NOW)).toBe(
       "The membership's end moves back to 20 Dec 2026.",
     );
   });

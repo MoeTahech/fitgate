@@ -3,7 +3,7 @@ import { DataTable } from "@/components/data-table";
 import { EmptyState } from "@/components/empty-state";
 import { TextLink } from "@/components/text-link";
 import { requirePageUser } from "@/lib/auth/session";
-import { formatDay, freezeDaysText } from "@/lib/memberships-ui/display";
+import { formatDay, formatPeriodEndDay, freezeDaysText } from "@/lib/memberships-ui/display";
 import { listPendingFreezes } from "@/lib/services/memberships/queries";
 import { ApproveFreezeButton, RejectFreezeButton } from "./row-actions";
 
@@ -46,7 +46,7 @@ export async function PendingFreezes() {
               cell: (freeze) => (
                 <>
                   <p>{freezeDaysText(freeze, timeZone)}</p>
-                  <p className="text-muted-foreground">Current end {formatDay(freeze.currentPeriodEnd, timeZone)}</p>
+                  <p className="text-muted-foreground">Current end {formatPeriodEndDay(freeze.currentPeriodEnd, timeZone)}</p>
                 </>
               ),
             },

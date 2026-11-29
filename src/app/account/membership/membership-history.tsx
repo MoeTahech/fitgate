@@ -1,7 +1,7 @@
 import { DataTable } from "@/components/data-table";
 import { SectionHeader } from "@/components/page-header";
 import { MembershipStatusBadge, PaymentStatusBadge, StatusBadge } from "@/components/status-badge";
-import { formatDay, pastEntry, periodText, type PastEntry } from "@/lib/memberships-ui/display";
+import { formatDay, formatPeriodEndDay, pastEntry, periodText, type PastEntry } from "@/lib/memberships-ui/display";
 import { PAYMENT_METHOD_LABELS } from "@/lib/memberships-ui/labels";
 import { formatMoney } from "@/lib/money";
 import type { MyMembership, MyPayment } from "@/lib/services/memberships/queries";
@@ -50,7 +50,7 @@ export function PaymentHistory({ payments, timeZone }: { payments: readonly MyPa
             header: "Covers",
             cell: (payment) =>
               payment.periodStart && payment.periodEnd
-                ? `${formatDay(payment.periodStart, timeZone)} – ${formatDay(payment.periodEnd, timeZone)}`
+                ? `${formatDay(payment.periodStart, timeZone)} – ${formatPeriodEndDay(payment.periodEnd, timeZone)}`
                 : null,
           },
         ]}

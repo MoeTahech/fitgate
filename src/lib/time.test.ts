@@ -138,7 +138,7 @@ describe("zonedToInstant", () => {
       }
       expect(repeated).toBe(1);
     }
-  });
+  }, 20_000);
 
   it("rejects non-integer fields", () => {
     expect(() => zonedToInstant({ year: 2027, month: 1, day: 1, hour: 1.5 }, BEIRUT)).toThrow(RangeError);

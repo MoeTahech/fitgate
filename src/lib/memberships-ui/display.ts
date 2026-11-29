@@ -1,8 +1,8 @@
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import { formatMoney } from "@/lib/money";
 import type { MembershipDetailPayment, OpenBaseView, RecordablePlan } from "@/lib/services/memberships/queries";
-import { freezeDisplayStatus, type FreezeWindow } from "@/lib/services/memberships/rules";
-import { addDaysZoned, formatLocal, formatLocalTime, zonedParts } from "@/lib/time";
+import { freezeDisplayStatus, periodLastDay, type FreezeWindow } from "@/lib/services/memberships/rules";
+import { addDaysZoned, formatLocal, formatLocalDate, formatLocalTime, localDateOf, zonedParts } from "@/lib/time";
 import { CONFLICT_REASON_MESSAGES, switchLossText } from "./messages";
 
 const DATE_ONLY = { dateStyle: "medium" } as const;
@@ -13,10 +13,22 @@ export function formatDay(instant: Date, timeZone: string): string {
   return formatLocal(instant, timeZone, DATE_ONLY);
 }
 
-function isSameLocalDay(a: Date, b: Date, timeZone: string): boolean {
-  const x = zonedParts(a, timeZone);
-  const y = zonedParts(b, timeZone);
-  return x.year === y.year && x.month === y.month && x.day === y.day;
+/** The last day a period end covers, as "26 Dec 2026": a midnight end shows the day before. */
+export function formatPeriodEndDay(end: Date, timeZone: string): string {
+  return formatLocalDate(periodLastDay(end, timeZone));
+}
+
+/** An end at the start of a local day (closing at 1440, a closed day, or a DST-gap midnight) covers the whole last day. */
+function isMidnightEnd(end: Date, timeZone: string): boolean {
+  const lastDay = periodLastDay(end, timeZone);
+  const endDay = localDateOf(end, timeZone);
+  return lastDay.year !== endDay.year || lastDay.month !== endDay.month || lastDay.day !== endDay.day;
+}
+
+/** A period end as "26 Dec 2026, 23:00", or "26 Dec 2026, end of day" for a midnight end. */
+export function formatPeriodEnd(end: Date, timeZone: string): string {
+  const time = isMidnightEnd(end, timeZone) ? "end of day" : formatLocalTime(end, timeZone);
+  return `${formatPeriodEndDay(end, timeZone)}, ${time}`;
 }
 
 export function pluralDays(days: number): string {
@@ -32,19 +44,25 @@ function isEndedStatus(status: MembershipStatus): boolean {
 type PeriodView = { currentPeriodStart: Date; currentPeriodEnd: Date; endsAtClosing: boolean };
 
 /**
- * The period with the time it ends ("26 Nov 2026 – 26 Dec 2026, 14:37"): memberships end at the
- * time of day they started, not at the end of the day. A pass that ends at closing time (Day
- * Pass, Gym Trial) shows "Valid today until closing (21:00)" on its day, else its date with the
- * closing time.
+ * The period with its end ("26 Nov 2026 – 26 Dec 2026, 23:00"): memberships end at closing time
+ * on their last day, or "end of day" when that end falls at midnight. A pass that ends at closing
+ * time (Day Pass, Gym Trial) shows "Valid today until closing (21:00)" on its day, else its date
+ * with the closing time.
  */
 export function periodText(m: PeriodView, timeZone: string, now: Date): string {
   if (m.endsAtClosing) {
+    const midnight = isMidnightEnd(m.currentPeriodEnd, timeZone);
     const closing = formatLocalTime(m.currentPeriodEnd, timeZone);
-    return isSameLocalDay(m.currentPeriodEnd, now, timeZone)
-      ? `Valid today until closing (${closing})`
-      : `${formatDay(m.currentPeriodEnd, timeZone)}, until closing (${closing})`;
+    const lastDay = periodLastDay(m.currentPeriodEnd, timeZone);
+    const today = localDateOf(now, timeZone);
+    if (lastDay.year === today.year && lastDay.month === today.month && lastDay.day === today.day) {
+      return midnight ? "Valid today until the end of the day" : `Valid today until closing (${closing})`;
+    }
+    return midnight
+      ? `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until the end of the day`
+      : `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until closing (${closing})`;
   }
-  return `${formatDay(m.currentPeriodStart, timeZone)} – ${formatDay(m.currentPeriodEnd, timeZone)}, ${formatLocalTime(m.currentPeriodEnd, timeZone)}`;
+  return `${formatDay(m.currentPeriodStart, timeZone)} – ${formatPeriodEnd(m.currentPeriodEnd, timeZone)}`;
 }
 
 type FreezeDates = Pick<FreezeWindow, "startsAt" | "endsAt">;
@@ -102,7 +120,7 @@ type CorrectedMembership = { status: MembershipStatus; currentPeriodStart: Date 
 export function correctionEffect(payment: CorrectedPayment, membership: CorrectedMembership, timeZone: string, now: Date): string {
   if (isEndedStatus(membership.status) || payment.periodStart === null) return "The membership has ended, so it stays as it is.";
   if (payment.periodStart.getTime() <= membership.currentPeriodStart.getTime()) return "This cancels the membership.";
-  const date = formatDay(payment.periodStart, timeZone);
+  const date = formatPeriodEndDay(payment.periodStart, timeZone);
   return payment.periodStart.getTime() <= now.getTime()
     ? `The membership's end moves back to ${date}, which has passed, so it ends now.`
     : `The membership's end moves back to ${date}.`;
