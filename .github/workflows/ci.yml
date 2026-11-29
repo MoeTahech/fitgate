@@ -60,3 +60,100 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  test:
+    name: Migrations and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SCRATCH_DATABASE_URL: postgresql://fitgate:ci-not-a-secret@localhost:5432/fitgate_ci
+    # Service values are literal copies of the workflow env above; keep them in step.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fitgate
+          POSTGRES_PASSWORD: ci-not-a-secret
+          POSTGRES_DB: fitgate
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fitgate -d fitgate"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7.4-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+      srh:
+        image: hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: ci-not-a-secret-srh-token
+          SRH_CONNECTION_STRING: redis://redis:6379
+        ports:
+          - 8079:80
+
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports:
+          - 1025:1025
+          - 8025:8025
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for Redis REST proxy
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --silent --show-error --fail --max-time 2 \
+                -X POST \
+                -H "Authorization: Bearer ${UPSTASH_REDIS_REST_TOKEN}" \
+                -d '["PING"]' \
+                "${UPSTASH_REDIS_REST_URL}" | grep -q PONG; then
+              echo "SRH ready after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "SRH did not answer PING within 30 s" >&2
+          exit 1
+
+      - name: Apply migrations to an empty database
+        env:
+          DATABASE_URL: ${{ env.SCRATCH_DATABASE_URL }}
+          DIRECT_URL: ${{ env.SCRATCH_DATABASE_URL }}
+        run: npx prisma migrate deploy
+
+      - name: Check schema drift
+        env:
+          DATABASE_URL: ${{ env.SCRATCH_DATABASE_URL }}
+          DIRECT_URL: ${{ env.SCRATCH_DATABASE_URL }}
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
+
+      - name: Seed
+        env:
+          DATABASE_URL: ${{ env.SCRATCH_DATABASE_URL }}
+          DIRECT_URL: ${{ env.SCRATCH_DATABASE_URL }}
+        run: npm run db:seed
+
+      - name: Test
+        run: npm test
