@@ -243,10 +243,66 @@ describe("MembershipCard freezes", () => {
     expect(buttonLabels(render({ freezes: [started] }))).not.toContain("Cancel");
   });
 
-  it("shows the reason a freeze was rejected", () => {
+  it("shows the gym's rejection text apart from the member's own reason", () => {
     const rejected: MyFreeze = { ...FREEZE, status: "REJECTED", reason: "Closed for repairs" };
-    const root = render({ freezes: [rejected] });
-    expect(textOf(root)).toContain("Rejected");
-    expect(textOf(root)).toContain("Reason: Closed for repairs");
+    const text = textOf(render({ freezes: [rejected] }));
+    expect(text).toContain("Rejected");
+    expect(text).toContain("Reason: Travel");
+    expect(text).toContain("Rejected: Closed for repairs");
+  });
+
+  it("shows the owner the reason on every freeze", () => {
+    const text = textOf(render({ freezes: [FREEZE, { ...FREEZE, id: "freeze-2", category: "INJURY_OR_ILLNESS" }] }));
+    expect(text).toContain("Reason: Travel");
+    expect(text).toContain("Reason: Injury or illness");
+  });
+
+  it("shows a partner no reason, since the read model hides it", () => {
+    const partner = { seat: { role: "PARTNER" as const, joinedAt: at(-DAY), endedAt: null } };
+    const root = render({ ...partner, freezes: [{ ...FREEZE, category: null }] });
+    expect(textOf(root)).toContain("Approved");
+    expect(textOf(root)).not.toContain("Reason:");
+  });
+
+  it("tells the owner how many freeze days are left, out of the plan's cap", () => {
+    const root = render({ freezeRequest: { ...request, daysLeft: 12, capDays: 60 } });
+    expect(textOf(root)).toContain("12 of 60 freeze days left (per 12 months)");
+  });
+
+  it("explains a plan without freezes, with no form", () => {
+    const root = render({ freezeRequest: { state: "not_on_plan" } });
+    expect(textOf(root)).toContain("Couples Premium doesn't include freezes. Ask at the front desk about plans that do.");
+    expect(find(root, byAttr("name", "firstDay"))).toBeUndefined();
+    expect(buttonLabels(root)).not.toContain("Request freeze");
+  });
+
+  it("says when the freeze days are used up, with no form", () => {
+    const root = render({ freezeRequest: { state: "no_days_left", capDays: 30 } });
+    expect(textOf(root)).toContain("You've used your 30 freeze days for the last 12 months.");
+    expect(find(root, byAttr("name", "firstDay"))).toBeUndefined();
+    expect(buttonLabels(root)).not.toContain("Request freeze");
+  });
+});
+
+describe("MembershipCard partner cooldown", () => {
+  const availableFrom = startOfZonedDay({ year: 2026, month: 12, day: 16 }, TZ);
+
+  it("shows the date a new partner can be invited, in place of the invite form", () => {
+    const root = render({ partnerAvailableFrom: availableFrom, canInvite: false });
+    expect(textOf(root)).toContain("You can invite a new partner from 16 Dec 2026.");
+    expect(find(root, byAttr("name", "email"))).toBeUndefined();
+    expect(buttonLabels(root)).not.toContain("Send invite");
+  });
+
+  it("renders the partner section for this line alone", () => {
+    const root = render({ partnerAvailableFrom: availableFrom });
+    expect(textOf(root)).toContain("Partner");
+    expect(buttonLabels(root)).toEqual([]);
+  });
+
+  it("shows no cooldown line once the invite form is available", () => {
+    const root = render({ partnerAvailableFrom: null, canInvite: true });
+    expect(textOf(root)).not.toContain("You can invite a new partner from");
+    expect(buttonLabels(root)).toContain("Send invite");
   });
 });

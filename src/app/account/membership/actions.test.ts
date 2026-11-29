@@ -9,6 +9,7 @@ import { AUTH_ERROR_MESSAGES, FREEZE_DATE_FIELD_ERRORS, membershipErrorResult } 
 import type { MembershipErrorCode } from "@/lib/services/memberships/errors";
 import { approveFreeze, requestFreeze } from "@/lib/services/memberships/freezes";
 import { createMembershipInvite } from "@/lib/services/memberships/invites";
+import { startOfZonedDay } from "@/lib/time";
 import { resetDatabase } from "../../../../tests/support/database";
 import {
   createCouplesPlan,
@@ -321,6 +322,38 @@ describe("requestFreezeAction", () => {
     await expect(submit(membership.id, "2026-12-04", "2026-12-10")).resolves.toEqual(memberError("NOT_OWNER"));
     expect(await db.membershipFreeze.count()).toBe(0);
   });
+
+  it("shows the days left on the last day field when the plan's cap would be passed", async () => {
+    const { owner, membership } = await basicThreeMonths();
+    // 21 completed days in November leave 9 of the plan's 30 for a freeze ending on 13 December.
+    await createFreeze(membership.id, owner.id, {
+      status: "COMPLETED",
+      startsAt: startOfZonedDay({ year: 2026, month: 11, day: 1 }, "Asia/Beirut"),
+      endsAt: startOfZonedDay({ year: 2026, month: 11, day: 22 }, "Asia/Beirut"),
+    });
+    signInAs(owner);
+
+    const result = await submit(membership.id, "2026-12-04", "2026-12-13");
+
+    expect(result).toEqual({
+      status: "error",
+      fieldErrors: { lastDay: "Only 9 freeze days left for these dates (30 per 12 months). Choose a shorter freeze." },
+    });
+    expect(result).toEqual(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 9, capDays: 30 } }, "member"));
+    expect(await db.membershipFreeze.count({ where: { status: "REQUESTED" } })).toBe(0);
+    expect(cache.refresh).not.toHaveBeenCalled();
+  });
+
+  it("says a plan without freezes doesn't include them", async () => {
+    const { owner, membership } = await basic();
+    signInAs(owner);
+
+    const result = await submit(membership.id, "2026-12-04", "2026-12-10");
+
+    expect(result).toEqual({ status: "error", message: "Your plan doesn't include freezes." });
+    expect(result).toEqual(memberError("FREEZE_NOT_ON_PLAN"));
+    expect(await db.membershipFreeze.count()).toBe(0);
+  });
 });
 
 describe("cancelFreezeAction", () => {
@@ -432,6 +465,21 @@ describe("createInviteAction", () => {
     await expect(createInviteAction(IDLE, form({ membershipId: membership.id, email: partnerEmail() }))).resolves.toEqual(
       memberError("NOT_COUPLES_PLAN"),
     );
+  });
+
+  it("shows the date a new partner can join while the cooldown after the last partner runs", async () => {
+    const { owner, membership } = await couples();
+    const former = await createUser({ name: "Alex Partner" });
+    // Left yesterday (1 December local), so a new partner can join from 16 December.
+    await createSeat(membership.id, former.id, { role: "PARTNER", joinedAt: at(-3 * DAY), endedAt: at(-DAY) });
+    signInAs(owner);
+
+    const result = await createInviteAction(IDLE, form({ membershipId: membership.id, email: partnerEmail() }));
+
+    expect(result).toEqual({ status: "error", message: "This membership can take a new partner from 16 Dec 2026." });
+    expect(await db.membershipInvite.count()).toBe(0);
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(cache.refresh).not.toHaveBeenCalled();
   });
 });
 

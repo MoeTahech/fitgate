@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import type { OpenBaseReplacement } from "@/lib/services/memberships/rules";
 import { startOfZonedDay, type LocalDate } from "@/lib/time";
+import type { JoinablePlan, MyMembership } from "@/lib/services/memberships/queries";
 import {
   canCancelFreeze,
+  changePlanOptions,
+  closingText,
   correctionEffect,
   freezeDayCount,
   freezeDaysText,
@@ -108,6 +111,20 @@ describe("periodText", () => {
   });
 });
 
+describe("closingText", () => {
+  it("shows the closing time", () => {
+    expect(closingText(new Date("2026-12-02T19:00:00.000Z"), TZ)).toBe("closing (21:00)");
+  });
+
+  it("shows the end of the day for an end at midnight (closing at 1440)", () => {
+    expect(closingText(new Date("2026-12-02T22:00:00.000Z"), TZ)).toBe("the end of the day");
+  });
+
+  it("shows the end of the day for a DST-gap midnight", () => {
+    expect(closingText(new Date("2027-03-27T22:00:00.000Z"), TZ)).toBe("the end of the day");
+  });
+});
+
 describe("formatPeriodEnd and formatPeriodEndDay", () => {
   it("shows a closing-time end with its time on its own day", () => {
     const end = new Date("2026-12-26T21:00:00.000Z");
@@ -207,6 +224,73 @@ describe("canCancelFreeze", () => {
 
   it("not at the start instant", () => {
     expect(canCancelFreeze({ status: "APPROVED", startsAt: NOW, endsAt: at(DAY) }, NOW)).toBe(false);
+  });
+});
+
+describe("changePlanOptions", () => {
+  const plan = (overrides: Partial<JoinablePlan>): JoinablePlan => ({
+    id: "plan",
+    name: "Plan",
+    type: "BASE",
+    billing: "RECURRING",
+    openAccess: true,
+    classAccess: "NONE",
+    credits: null,
+    intervalMonths: 1,
+    durationDays: null,
+    durationMode: null,
+    maxMembers: 1,
+    trialKind: null,
+    priceCents: 3000,
+    currency: "USD",
+    description: null,
+    ...overrides,
+  });
+  const oneTime = { billing: "ONE_TIME", intervalMonths: null, durationDays: 1, durationMode: "CALENDAR_DAYS" } as const;
+
+  const basic = plan({ id: "basic", name: "Basic" });
+  const premium = plan({ id: "premium", name: "Premium", priceCents: 4500 });
+  const couples = plan({ id: "couples", name: "Couples Basic", maxMembers: 2 });
+  const dayPass = plan({ id: "day-pass", name: "Day Pass", ...oneTime });
+  const gymTrial = plan({ id: "gym-trial", name: "Gym Trial", trialKind: "GYM", ...oneTime });
+  const classPack = plan({ id: "pack", name: "Class Pack", type: "ADDON", billing: "ONE_TIME", intervalMonths: null });
+  const all = [basic, premium, couples, dayPass, gymTrial, classPack];
+
+  const holding = (current: JoinablePlan, role: "OWNER" | "PARTNER" = "OWNER"): Pick<MyMembership, "plan" | "seat">[] => [
+    { plan: current, seat: { role, joinedAt: NOW, endedAt: null } },
+  ];
+  const ids = (plans: readonly JoinablePlan[]) => plans.map((p) => p.id);
+
+  it("lists the other recurring base plans for an owner, never their own plan", () => {
+    expect(ids(changePlanOptions(all, holding(basic)))).toEqual(["premium", "couples"]);
+  });
+
+  it("leaves out the Day Pass, trials and add-ons", () => {
+    const options = ids(changePlanOptions(all, holding(premium)));
+    expect(options).not.toContain("day-pass");
+    expect(options).not.toContain("gym-trial");
+    expect(options).not.toContain("pack");
+  });
+
+  it("returns nothing for someone who only holds a partner seat", () => {
+    expect(changePlanOptions(all, holding(couples, "PARTNER"))).toEqual([]);
+  });
+
+  it("returns nothing for an owner whose base is a Day Pass or Gym Trial", () => {
+    expect(changePlanOptions(all, holding(dayPass))).toEqual([]);
+    expect(changePlanOptions(all, holding(gymTrial))).toEqual([]);
+  });
+
+  it("returns nothing for an owner who only holds an add-on", () => {
+    expect(changePlanOptions(all, holding(classPack))).toEqual([]);
+  });
+
+  it("returns nothing without a current membership", () => {
+    expect(changePlanOptions(all, [])).toEqual([]);
+  });
+
+  it("returns nothing when no other plan is on offer", () => {
+    expect(changePlanOptions([basic], holding(basic))).toEqual([]);
   });
 });
 

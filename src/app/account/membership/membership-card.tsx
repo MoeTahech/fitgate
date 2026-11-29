@@ -3,6 +3,7 @@ import { DetailList, type DetailItem } from "@/components/detail-list";
 import { FreezeStatusBadge, MembershipStatusBadge } from "@/components/status-badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { canCancelFreeze, formatDay, freezeDayCount, freezeDaysText, periodText, pluralDays } from "@/lib/memberships-ui/display";
+import { FREEZE_CATEGORY_LABELS } from "@/lib/memberships-ui/labels";
 import { MAX_FREEZE_DAYS } from "@/lib/services/memberships/schemas";
 import type { MyMembership } from "@/lib/services/memberships/queries";
 import { formatLocal, isoDate, zonedParts } from "@/lib/time";
@@ -25,8 +26,8 @@ function Subsection({ title, children }: { title: string; children: ReactNode })
 }
 
 function Partners({ membership, timeZone }: { membership: MyMembership; timeZone: string }) {
-  const { partners, pendingInvite, canInvite } = membership;
-  if (partners.length === 0 && !pendingInvite && !canInvite) return null;
+  const { partners, pendingInvite, canInvite, partnerAvailableFrom } = membership;
+  if (partners.length === 0 && !pendingInvite && !canInvite && !partnerAvailableFrom) return null;
   return (
     <Subsection title="Partner">
       {partners.map((partner) => (
@@ -50,6 +51,8 @@ function Partners({ membership, timeZone }: { membership: MyMembership; timeZone
         </div>
       ) : canInvite ? (
         <InviteForm membershipId={membership.id} />
+      ) : partnerAvailableFrom ? (
+        <p className="text-sm text-muted-foreground">You can invite a new partner from {formatDay(partnerAvailableFrom, timeZone)}.</p>
       ) : null}
     </Subsection>
   );
@@ -57,8 +60,7 @@ function Partners({ membership, timeZone }: { membership: MyMembership; timeZone
 
 function Freezes({ membership, timeZone, now }: { membership: MyMembership; timeZone: string; now: Date }) {
   const isOwner = membership.seat.role === "OWNER";
-  const { freezes } = membership;
-  const freezeRequest = membership.freezeRequest?.state === "available" ? membership.freezeRequest : null;
+  const { freezes, freezeRequest } = membership;
   if (freezes.length === 0 && !freezeRequest) return null;
   return (
     <Subsection title="Freezes">
@@ -70,8 +72,11 @@ function Freezes({ membership, timeZone, now }: { membership: MyMembership; time
                 <FreezeStatusBadge status={freeze.status} />
                 <span className="wrap-anywhere">{freezeDaysText(freeze, timeZone)}</span>
               </div>
+              {freeze.category ? (
+                <p className="text-sm text-muted-foreground">Reason: {FREEZE_CATEGORY_LABELS[freeze.category]}</p>
+              ) : null}
               {freeze.status === "REJECTED" && freeze.reason ? (
-                <p className="text-sm text-muted-foreground wrap-anywhere">Reason: {freeze.reason}</p>
+                <p className="text-sm text-muted-foreground wrap-anywhere">Rejected: {freeze.reason}</p>
               ) : null}
               {isOwner && canCancelFreeze(freeze, now) ? (
                 <div>
@@ -86,13 +91,21 @@ function Freezes({ membership, timeZone, now }: { membership: MyMembership; time
           ))}
         </ul>
       ) : null}
-      {freezeRequest ? (
+      {freezeRequest?.state === "available" ? (
         <FreezeRequestForm
           membershipId={membership.id}
           earliestStart={isoDate(zonedParts(freezeRequest.earliestStart, timeZone))}
           earliestLabel={formatDay(freezeRequest.earliestStart, timeZone)}
           maxDays={MAX_FREEZE_DAYS}
+          daysLeft={freezeRequest.daysLeft}
+          capDays={freezeRequest.capDays}
         />
+      ) : freezeRequest?.state === "not_on_plan" ? (
+        <p className="text-sm text-muted-foreground wrap-anywhere">
+          {membership.plan.name} doesn&apos;t include freezes. Ask at the front desk about plans that do.
+        </p>
+      ) : freezeRequest?.state === "no_days_left" ? (
+        <p className="text-sm text-muted-foreground">You&apos;ve used your {freezeRequest.capDays} freeze days for the last 12 months.</p>
       ) : null}
     </Subsection>
   );

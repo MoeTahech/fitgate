@@ -221,11 +221,15 @@ export function FreezeRequestForm({
   earliestStart,
   earliestLabel,
   maxDays,
+  daysLeft,
+  capDays,
 }: {
   membershipId: string;
   earliestStart: string;
   earliestLabel: string;
   maxDays: number;
+  daysLeft: number;
+  capDays: number;
 }) {
   const { formRef, pending, errors, onSubmit } = useMemberForm(
     requestFreezeAction,
@@ -277,7 +281,9 @@ export function FreezeRequestForm({
           </NativeSelectOption>
         ))}
       </SelectField>
-      <p className="text-sm text-muted-foreground">The gym approves a freeze before it starts.</p>
+      <p className="text-sm text-muted-foreground">
+        {daysLeft} of {capDays} freeze days left (per 12 months). The gym approves a freeze before it starts.
+      </p>
       <SubmitButton pending={pending} variant="outline" className="self-start">
         {pending ? "Requesting…" : "Request freeze"}
       </SubmitButton>

@@ -1,6 +1,12 @@
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import { formatMoney } from "@/lib/money";
-import type { MembershipDetailPayment, OpenBaseView, RecordablePlan } from "@/lib/services/memberships/queries";
+import type {
+  JoinablePlan,
+  MembershipDetailPayment,
+  MyMembership,
+  OpenBaseView,
+  RecordablePlan,
+} from "@/lib/services/memberships/queries";
 import { freezeDisplayStatus, periodLastDay, type FreezeWindow } from "@/lib/services/memberships/rules";
 import { addDaysZoned, formatLocal, formatLocalDate, formatLocalTime, localDateOf, zonedParts } from "@/lib/time";
 import { CONFLICT_REASON_MESSAGES, switchLossText } from "./messages";
@@ -23,6 +29,11 @@ function isMidnightEnd(end: Date, timeZone: string): boolean {
   const lastDay = periodLastDay(end, timeZone);
   const endDay = localDateOf(end, timeZone);
   return lastDay.year !== endDay.year || lastDay.month !== endDay.month || lastDay.day !== endDay.day;
+}
+
+/** When a pass ends: "closing (21:00)", or "the end of the day" when the end falls at midnight (closing at 1440). */
+export function closingText(end: Date, timeZone: string): string {
+  return isMidnightEnd(end, timeZone) ? "the end of the day" : `closing (${formatLocalTime(end, timeZone)})`;
 }
 
 /** A period end as "26 Dec 2026, 23:00", or "26 Dec 2026, end of day" for a midnight end. */
@@ -51,16 +62,13 @@ type PeriodView = { currentPeriodStart: Date; currentPeriodEnd: Date; endsAtClos
  */
 export function periodText(m: PeriodView, timeZone: string, now: Date): string {
   if (m.endsAtClosing) {
-    const midnight = isMidnightEnd(m.currentPeriodEnd, timeZone);
-    const closing = formatLocalTime(m.currentPeriodEnd, timeZone);
+    const until = closingText(m.currentPeriodEnd, timeZone);
     const lastDay = periodLastDay(m.currentPeriodEnd, timeZone);
     const today = localDateOf(now, timeZone);
     if (lastDay.year === today.year && lastDay.month === today.month && lastDay.day === today.day) {
-      return midnight ? "Valid today until the end of the day" : `Valid today until closing (${closing})`;
+      return `Valid today until ${until}`;
     }
-    return midnight
-      ? `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until the end of the day`
-      : `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until closing (${closing})`;
+    return `${formatPeriodEndDay(m.currentPeriodEnd, timeZone)}, until ${until}`;
   }
   return `${formatDay(m.currentPeriodStart, timeZone)} – ${formatPeriodEnd(m.currentPeriodEnd, timeZone)}`;
 }
@@ -92,6 +100,21 @@ const CANCELLABLE_FREEZE_STATUSES: readonly FreezeStatus[] = ["REQUESTED", "APPR
 /** The owner (or an admin) can cancel a requested or approved freeze until it starts. */
 export function canCancelFreeze(f: FreezeWindow, now: Date): boolean {
   return CANCELLABLE_FREEZE_STATUSES.includes(freezeDisplayStatus(f, now)) && f.startsAt.getTime() > now.getTime();
+}
+
+// ─── Change plan ─────────────────────────────────────────────────────────────
+
+/**
+ * The plans to show a member who could change plan: the other recurring base plans, when they own
+ * a current recurring base membership (not a Day Pass or Gym Trial, not a partner seat). Trials,
+ * the Day Pass and add-ons never appear. Empty for anyone else.
+ */
+export function changePlanOptions(plans: readonly JoinablePlan[], current: readonly Pick<MyMembership, "plan" | "seat">[]): JoinablePlan[] {
+  const owned = current.find(({ plan, seat }) => seat.role === "OWNER" && plan.type === "BASE" && plan.billing === "RECURRING");
+  if (!owned) return [];
+  return plans.filter(
+    (plan) => plan.id !== owned.plan.id && plan.type === "BASE" && plan.billing === "RECURRING" && plan.trialKind === null,
+  );
 }
 
 // ─── Past memberships ────────────────────────────────────────────────────────
