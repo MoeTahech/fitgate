@@ -46,7 +46,8 @@ export type MembershipErrorCode =
   | "INVITE_ALREADY_ACCEPTED"
   | "EMAIL_MISMATCH"
   | "OWN_MEMBERSHIP"
-  | "PARTNER_NOT_FOUND";
+  | "PARTNER_NOT_FOUND"
+  | "PARTNER_COOLDOWN";
 
 export type MembershipErrorDetails = Readonly<Record<string, string | number | boolean | null>>;
 
@@ -83,6 +84,12 @@ export type FreezeDatesDetails = {
  * are still allowed in the 12 months ending on the freeze's last day, of `capDays`.
  */
 export type FreezeLimitDetails = { daysLeft: number; capDays: number };
+
+/**
+ * The membership's last partner left or was removed too recently (`PARTNER_COOLDOWN` details): a
+ * new partner can join from the start of the local day `availableFrom` (YYYY-MM-DD).
+ */
+export type PartnerCooldownDetails = { availableFrom: string };
 
 export class MembershipError extends Error {
   readonly code: MembershipErrorCode;

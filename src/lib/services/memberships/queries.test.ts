@@ -265,6 +265,33 @@ describe("getMyMemberships", () => {
     expect((await getMyMemberships()).current[0].pendingInvite).toBeNull();
   });
 
+  it("shows the owner when a new partner can join during the cooldown, with no invite offered", async () => {
+    const plan = await createCouplesPlan();
+    const { member: owner, membershipId } = await manualMembership({ plan });
+    const former = await createUser();
+    await createSeat(membershipId, former.id, { role: "PARTNER", joinedAt: at(-2 * HOUR), endedAt: at(-HOUR) });
+
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: localMidnight(2026, 12, 17), canInvite: false });
+
+    signInAs(former);
+    expect((await getMyMemberships()).past[0]).toMatchObject({ id: membershipId, partnerAvailableFrom: null, canInvite: false });
+
+    vi.setSystemTime(localMidnight(2026, 12, 17));
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: true });
+  });
+
+  it("reports no partner cooldown on a single plan or without partner history", async () => {
+    const single = await manualMembership();
+    signInAs(single.member);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: false });
+
+    const shared = await manualMembership({ plan: await createCouplesPlan(), admin: single.admin });
+    signInAs(shared.member);
+    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: true });
+  });
+
   it("offers a freeze request from the day after tomorrow until one is open, and shows a lapsed request as cancelled", async () => {
     const { member, membershipId } = await manualMembership({ plan: await createThreeMonthPlan() });
 

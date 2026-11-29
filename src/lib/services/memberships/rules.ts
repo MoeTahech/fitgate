@@ -285,6 +285,17 @@ export function freezeDaysLeft({
   return Math.max(0, capDays - freezeDaysInWindow(freezes, lastDay, timeZone));
 }
 
+/** Local days a membership waits for a new partner after its last partner seat ended (decision 1). */
+export const PARTNER_CHANGE_COOLDOWN_DAYS = 15;
+
+/**
+ * When a membership can take a new partner again: the start of the local day
+ * `PARTNER_CHANGE_COOLDOWN_DAYS` days after the day its last partner seat ended.
+ */
+export function partnerAvailableFrom(lastEndedAt: Date, timeZone: string): Date {
+  return startOfZonedDay(addDaysToDate(localDateOf(lastEndedAt, timeZone), PARTNER_CHANGE_COOLDOWN_DAYS), timeZone);
+}
+
 /** A period end moved by `days` local days (back when negative), to the end of the shifted last day. */
 export function shiftPeriodEnd(end: Date, days: number, clock: GymClock): Date {
   return periodEndOn(addDaysToDate(periodLastDay(end, clock.timeZone), days), clock);

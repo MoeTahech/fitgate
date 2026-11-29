@@ -7,8 +7,10 @@ import type {
   MembershipErrorDetails,
   OpenBaseConflictDetails,
   OpenBaseConflictReason,
+  PartnerCooldownDetails,
 } from "@/lib/services/memberships/errors";
-import { MAX_FREEZE_DAYS } from "@/lib/services/memberships/schemas";
+import { localDateSchema, MAX_FREEZE_DAYS } from "@/lib/services/memberships/schemas";
+import { formatLocalDate, type LocalDate } from "@/lib/time";
 import type { ActionResult } from "./forms";
 
 export type MessageAudience = "member" | "admin";
@@ -18,6 +20,7 @@ export type MembershipErrorLike = { code: MembershipErrorCode; details?: Members
 
 const RELOAD = "Reload the page and try again.";
 const RATE_LIMITED = "Too many attempts. Please wait a few minutes and try again.";
+const PARTNER_COOLDOWN_FALLBACK = "This membership can't take a new partner yet, because its partner changed recently.";
 
 const MEMBER_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   ACTOR_NOT_ADMIN: "You don't have permission to do that.",
@@ -65,6 +68,7 @@ const MEMBER_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   EMAIL_MISMATCH: "This invite was sent to a different email address.",
   OWN_MEMBERSHIP: "This is your own membership.",
   PARTNER_NOT_FOUND: `This partner is no longer on the membership. ${RELOAD}`,
+  PARTNER_COOLDOWN: PARTNER_COOLDOWN_FALLBACK,
 };
 
 const ADMIN_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
@@ -114,6 +118,7 @@ const ADMIN_MESSAGES: Readonly<Record<MembershipErrorCode, string>> = {
   EMAIL_MISMATCH: "This invite was sent to a different email address.",
   OWN_MEMBERSHIP: "The owner can't join their own membership.",
   PARTNER_NOT_FOUND: `This partner is no longer on the membership. ${RELOAD}`,
+  PARTNER_COOLDOWN: PARTNER_COOLDOWN_FALLBACK,
 };
 
 const MESSAGES: Readonly<Record<MessageAudience, Readonly<Record<MembershipErrorCode, string>>>> = {
@@ -200,6 +205,18 @@ function freezeDaysText(days: number): string {
   return `${days} freeze ${days === 1 ? "day" : "days"}`;
 }
 
+const partnerCooldownSchema = z.object({ availableFrom: localDateSchema }) satisfies z.ZodType<
+  { availableFrom: LocalDate },
+  PartnerCooldownDetails
+>;
+
+/** The same neutral sentence for the owner, the accepter and admins. */
+function partnerCooldownMessage(details: MembershipErrorDetails | undefined): string | null {
+  const parsed = partnerCooldownSchema.safeParse(details);
+  if (!parsed.success) return null;
+  return `This membership can take a new partner from ${formatLocalDate(parsed.data.availableFrom)}.`;
+}
+
 /** Copy built from the error's details, when they parse; null falls back to the code's copy. */
 function detailedMessage(error: MembershipErrorLike, audience: MessageAudience): string | null {
   switch (error.code) {
@@ -207,6 +224,8 @@ function detailedMessage(error: MembershipErrorLike, audience: MessageAudience):
       return audience === "admin" ? conflictMessage(error.details) : null;
     case "FREEZE_LIMIT_REACHED":
       return freezeLimitMessage(error.details, audience);
+    case "PARTNER_COOLDOWN":
+      return partnerCooldownMessage(error.details);
     default:
       return null;
   }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
 import { addDaysToDate, startOfZonedDay } from "@/lib/time";
 import {
+  PARTNER_CHANGE_COOLDOWN_DAYS,
   PAST_DUE_GRACE_MS,
   canBookAt,
   closingTimeOn,
@@ -19,6 +20,7 @@ import {
   isUsableAt,
   openBaseReplacement,
   overdueEndStatus,
+  partnerAvailableFrom,
   periodEndOn,
   periodLastDay,
   remainingUsableDays,
@@ -757,5 +759,24 @@ describe("freezeDaysLeft", () => {
     expect(freezeDaysLeft({ capDays: 30, freezes: [], lastDay, timeZone: BEIRUT })).toBe(30);
     expect(freezeDaysLeft({ capDays: 5, freezes, lastDay, timeZone: BEIRUT })).toBe(0);
     expect(freezeDaysLeft({ capDays: 0, freezes: [], lastDay, timeZone: BEIRUT })).toBe(0);
+  });
+});
+
+describe("partnerAvailableFrom", () => {
+  it("is the start of the local day 15 days after the day the seat ended", () => {
+    expect(PARTNER_CHANGE_COOLDOWN_DAYS).toBe(15);
+    // 23:30 on Wednesday 2 December 2026 (UTC+2) is still that day: 00:00 on 17 December.
+    expect(partnerAvailableFrom(new Date("2026-12-02T21:30:00.000Z"), BEIRUT)).toEqual(new Date("2026-12-16T22:00:00.000Z"));
+    // 00:00 on 3 December is the next day.
+    expect(partnerAvailableFrom(new Date("2026-12-02T22:00:00.000Z"), BEIRUT)).toEqual(new Date("2026-12-17T22:00:00.000Z"));
+  });
+
+  it("is 01:00 local when midnight on that day falls in the DST gap", () => {
+    expect(partnerAvailableFrom(new Date("2027-03-13T10:00:00.000Z"), BEIRUT)).toEqual(new Date("2027-03-27T22:00:00.000Z"));
+  });
+
+  it("counts local days across the autumn change", () => {
+    // 20 October 2027 (UTC+3) to 00:00 on 4 November 2027 (UTC+2).
+    expect(partnerAvailableFrom(new Date("2027-10-20T12:00:00.000Z"), BEIRUT)).toEqual(new Date("2027-11-03T22:00:00.000Z"));
   });
 });

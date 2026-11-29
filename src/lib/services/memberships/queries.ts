@@ -33,6 +33,7 @@ import {
   isOverdue,
   isUsableAt,
   openBaseReplacement,
+  partnerAvailableFrom,
   remainingUsableDays,
   type FreezeWindow,
   type GymClock,
@@ -249,7 +250,12 @@ export type MyMembership = MembershipStanding & {
   freezes: MyFreeze[];
   /** Owner only: whether a freeze can be requested, and the plan's cap. */
   freezeRequest: FreezeRequestState | null;
-  /** Owner only: a partner can be invited (running, usable, shared plan, free seat). */
+  /**
+   * Owner of a running shared membership only: while the partner cooldown runs, the start of the
+   * local day a new partner can join from; null otherwise.
+   */
+  partnerAvailableFrom: Date | null;
+  /** Owner only: a partner can be invited (running, usable, shared plan, free seat, no cooldown). */
   canInvite: boolean;
 };
 
@@ -305,6 +311,20 @@ function freezeRequestState(m: FreezableMembership, canAct: boolean, now: Date, 
   const left = freezeDaysLeft({ capDays, freezes: m.freezes, lastDay: localDateOf(earliestStart, timeZone), timeZone });
   if (left === 0) return { state: "no_days_left", capDays };
   return { state: "available", earliestStart, daysLeft: Math.min(MAX_FREEZE_DAYS, left), capDays };
+}
+
+/** When the last partner seat on each of the memberships ended, for the partner cooldown. */
+async function lastPartnerSeatEnds(membershipIds: readonly string[]): Promise<(membershipId: string) => Date | null> {
+  const rows =
+    membershipIds.length === 0
+      ? []
+      : await db.membershipMember.groupBy({
+          by: ["membershipId"],
+          where: { membershipId: { in: [...membershipIds] }, role: "PARTNER", endedAt: { not: null } },
+          _max: { endedAt: true },
+        });
+  const byId = new Map(rows.map((row) => [row.membershipId, row._max.endedAt]));
+  return (membershipId) => byId.get(membershipId) ?? null;
 }
 
 /**
@@ -373,6 +393,9 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
   // A partner who left and rejoined has several seats on one membership; the newest one counts.
   const latestSeats = seats.filter((seat, index) => seats.findIndex((s) => s.membership.id === seat.membership.id) === index);
   const balanceOf = await creditBalances(latestSeats.map((seat) => seat.membership));
+  const ownsRunningShared = (seat: (typeof latestSeats)[number]) =>
+    seat.membership.ownerId === user.id && seat.endedAt === null && isRunning(seat.membership, now) && seat.membership.plan.maxMembers >= 2;
+  const lastPartnerEnd = await lastPartnerSeatEnds(latestSeats.filter(ownsRunningShared).map((seat) => seat.membership.id));
 
   const current: MyMembership[] = [];
   const past: MyMembership[] = [];
@@ -382,6 +405,9 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
     const seatOpen = seat.endedAt === null;
     const state = standing(m, m.freezes, now);
     const running = isRunning(m, now);
+    const partnerEndedAt = ownsRunningShared(seat) ? lastPartnerEnd(m.id) : null;
+    const availableFrom = partnerEndedAt ? partnerAvailableFrom(partnerEndedAt, clock.timeZone) : null;
+    const partnerCooldownUntil = availableFrom !== null && now.getTime() < availableFrom.getTime() ? availableFrom : null;
 
     const view: MyMembership = {
       id: m.id,
@@ -408,7 +434,15 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
           reason: isOwner ? f.reason : null,
         })),
       freezeRequest: freezeRequestState(m, isOwner && seatOpen && running, now, clock.timeZone),
-      canInvite: isOwner && seatOpen && running && state.usable && m.plan.maxMembers >= 2 && m._count.members < m.plan.maxMembers,
+      partnerAvailableFrom: partnerCooldownUntil,
+      canInvite:
+        isOwner &&
+        seatOpen &&
+        running &&
+        state.usable &&
+        m.plan.maxMembers >= 2 &&
+        m._count.members < m.plan.maxMembers &&
+        partnerCooldownUntil === null,
     };
     (seatOpen && running ? current : past).push(view);
   }

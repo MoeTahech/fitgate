@@ -63,6 +63,7 @@ const ALL_CODES: Record<MembershipErrorCode, true> = {
   EMAIL_MISMATCH: true,
   OWN_MEMBERSHIP: true,
   PARTNER_NOT_FOUND: true,
+  PARTNER_COOLDOWN: true,
 };
 const CODES = Object.keys(ALL_CODES) as MembershipErrorCode[];
 const AUDIENCES: MessageAudience[] = ["member", "admin"];
@@ -219,6 +220,25 @@ describe("freeze cap codes", () => {
       expect(member.fieldErrors?.lastDay).toBe("You don't have enough freeze days left for these dates. Choose a shorter freeze.");
       const admin = membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details }, "admin");
       expect(admin.message).toBe("Approving would go over the plan's freeze days per 12 months.");
+    }
+  });
+});
+
+describe("PARTNER_COOLDOWN", () => {
+  it.each(AUDIENCES)("gives %s the formatted date as a form message", (audience) => {
+    expect(membershipErrorResult({ code: "PARTNER_COOLDOWN", details: { availableFrom: "2026-12-17" } }, audience)).toEqual({
+      status: "error",
+      message: "This membership can take a new partner from 17 Dec 2026.",
+    });
+  });
+
+  it.each(AUDIENCES)("falls back to copy without a date for %s when the details are missing or don't parse", (audience) => {
+    const malformed: (MembershipErrorDetails | undefined)[] = [undefined, {}, { availableFrom: "17 Dec 2026" }, { availableFrom: "2026-02-30" }, { availableFrom: 3 }];
+    for (const details of malformed) {
+      expect(membershipErrorResult({ code: "PARTNER_COOLDOWN", details }, audience)).toEqual({
+        status: "error",
+        message: "This membership can't take a new partner yet, because its partner changed recently.",
+      });
     }
   });
 });

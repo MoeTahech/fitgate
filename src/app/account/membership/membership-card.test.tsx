@@ -49,6 +49,7 @@ function membership(overrides: Partial<MyMembership> = {}): MyMembership {
     pendingInvite: null,
     freezes: [],
     freezeRequest: null,
+    partnerAvailableFrom: null,
     canInvite: false,
     ...overrides,
   };

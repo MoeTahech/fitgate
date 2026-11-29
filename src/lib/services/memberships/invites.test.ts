@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sha256 } from "@/lib/crypto";
+import { generateToken, sha256 } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { resetDatabase } from "../../../../tests/support/database";
 import {
   createCouplesPlan,
   createFreeze,
+  createMembershipInvite as createInviteRow,
   createOwnedMembership,
   createPlan,
   createSeat,
@@ -31,6 +32,9 @@ const DAY = 24 * HOUR;
 // Wednesday 2 December 2026, 10:00 in Beirut (UTC+2).
 const NOW = new Date("2026-12-02T08:00:00.000Z");
 const IN_SEVEN_DAYS = new Date("2026-12-09T08:00:00.000Z");
+// Local midnights starting 17 and 18 December 2026.
+const DEC_17 = new Date("2026-12-16T22:00:00.000Z");
+const DEC_18 = new Date("2026-12-17T22:00:00.000Z");
 
 const at = (offsetMs: number) => new Date(NOW.getTime() + offsetMs);
 
@@ -481,7 +485,7 @@ describe("acceptMembershipInvite", () => {
 });
 
 describe("removePartner and leaveMembership", () => {
-  it("the owner removes the partner, which frees the seat for a new invite", async () => {
+  it("the owner removes the partner, which frees the seat for a new invite after the cooldown", async () => {
     const { owner, membership, issued, partner } = await pendingInvite();
     const { seatId } = await accept(partner, issued.token);
     vi.setSystemTime(at(DAY));
@@ -496,6 +500,8 @@ describe("removePartner and leaveMembership", () => {
       createdAt: at(DAY),
     });
 
+    // Removed on 3 December: a new partner can join from 00:00 on 18 December.
+    vi.setSystemTime(DEC_18);
     const next = await createUser({ email: partnerEmail() });
     const second = await invite(owner, membership, next.email);
     await accept(next, second.token);
@@ -552,6 +558,100 @@ describe("removePartner and leaveMembership", () => {
 
     await expectMembershipError(leaveMembership({ userId: partner.id, membershipId: membership.id, ipHash: null }), "MEMBERSHIP_ENDED");
     await expectMembershipError(removePartner({ actorId: membership.ownerId, seatId, ipHash: null }), "MEMBERSHIP_ENDED");
+  });
+});
+
+describe("partner cooldown", () => {
+  type EndedBy = "partner" | "owner" | "admin";
+
+  /** A couples membership whose partner joined and whose seat then ended at `endedAt`. */
+  async function partnerGone(endedBy: EndedBy, endedAt: Date) {
+    const setup = await pendingInvite();
+    const { seatId } = await accept(setup.partner, setup.issued.token);
+    vi.setSystemTime(endedAt);
+    if (endedBy === "partner") {
+      await leaveMembership({ userId: setup.partner.id, membershipId: setup.membership.id, ipHash: null });
+    } else {
+      const actorId = endedBy === "owner" ? setup.owner.id : (await createUser({ role: "ADMIN" })).id;
+      await removePartner({ actorId, seatId, ipHash: null });
+    }
+    return setup;
+  }
+
+  it("refuses a new partner until the start of the 15th local day after the partner left (day 15, not 14)", async () => {
+    // Left at 23:30 on Wednesday 2 December, which is still that day locally.
+    const { owner, membership } = await partnerGone("partner", new Date("2026-12-02T21:30:00.000Z"));
+
+    vi.setSystemTime(new Date(DEC_17.getTime() - 60_000));
+    const refused = await expectMembershipError(invite(owner, membership, partnerEmail()), "PARTNER_COOLDOWN");
+    expect(refused.details).toEqual({ availableFrom: "2026-12-17" });
+    expect(await db.membershipInvite.count({ where: { membershipId: membership.id, status: "PENDING" } })).toBe(0);
+
+    vi.setSystemTime(DEC_17);
+    await expect(invite(owner, membership, partnerEmail())).resolves.toMatchObject({ membershipId: membership.id });
+  });
+
+  it.each<EndedBy>(["owner", "admin"])("counts a removal by the %s", async (endedBy) => {
+    const { owner, membership } = await partnerGone(endedBy, at(DAY));
+
+    const refused = await expectMembershipError(invite(owner, membership, partnerEmail()), "PARTNER_COOLDOWN");
+    expect(refused.details).toEqual({ availableFrom: "2026-12-18" });
+  });
+
+  it("counts the latest ended partner seat, and none without partner history", async () => {
+    const { owner, membership } = await couples({ startsAt: at(-40 * DAY) });
+    await expect(invite(owner, membership, partnerEmail())).resolves.toMatchObject({ membershipId: membership.id });
+
+    await createSeat(membership.id, (await createUser()).id, { role: "PARTNER", joinedAt: at(-40 * DAY), endedAt: at(-30 * DAY) });
+    await expect(invite(owner, membership, partnerEmail())).resolves.toMatchObject({ membershipId: membership.id });
+
+    await createSeat(membership.id, (await createUser()).id, { role: "PARTNER", joinedAt: at(-20 * DAY), endedAt: at(-2 * DAY) });
+    const refused = await expectMembershipError(invite(owner, membership, partnerEmail()), "PARTNER_COOLDOWN");
+    expect(refused.details).toEqual({ availableFrom: "2026-12-15" });
+  });
+
+  it("refuses a resend during the cooldown and keeps the invite", async () => {
+    const { owner, membership } = await couples();
+    const pending = await createInviteRow(membership.id, owner.id);
+    await createSeat(membership.id, (await createUser()).id, { role: "PARTNER", joinedAt: at(-5 * DAY), endedAt: at(-DAY) });
+
+    const refused = await expectMembershipError(
+      resendMembershipInvite({ actorId: owner.id, inviteId: pending.id, ipHash: null }),
+      "PARTNER_COOLDOWN",
+    );
+
+    expect(refused.details).toEqual({ availableFrom: "2026-12-16" });
+    expect(await db.membershipInvite.findMany({ where: { membershipId: membership.id } })).toEqual([
+      expect.objectContaining({ id: pending.id, status: "PENDING" }),
+    ]);
+  });
+
+  it("refuses an accept during the cooldown without writing anything, and accepts after it", async () => {
+    const { owner, membership } = await couples();
+    await createSeat(membership.id, (await createUser()).id, { role: "PARTNER", joinedAt: at(-5 * DAY), endedAt: at(-DAY) });
+    const token = generateToken();
+    const email = partnerEmail();
+    const pending = await createInviteRow(membership.id, owner.id, { email, token, expiresAt: at(20 * DAY) });
+    const partner = await createUser({ email });
+
+    const refused = await expectMembershipError(accept(partner, token), "PARTNER_COOLDOWN");
+
+    expect(refused.details).toEqual({ availableFrom: "2026-12-16" });
+    expect(await db.membershipMember.count({ where: { membershipId: membership.id, endedAt: null } })).toBe(1);
+    expect(await db.membershipInvite.findUniqueOrThrow({ where: { id: pending.id } })).toMatchObject({ status: "PENDING", acceptedAt: null });
+    expect(await db.auditLog.count()).toBe(0);
+
+    vi.setSystemTime(new Date("2026-12-15T22:00:00.000Z"));
+    await expect(accept(partner, token)).resolves.toMatchObject({ membershipId: membership.id, inviteId: pending.id });
+  });
+
+  it("lets the person who left join another membership right away", async () => {
+    const { partner } = await partnerGone("partner", at(HOUR));
+    const other = await couples();
+
+    const issued = await invite(other.owner, other.membership, partner.email);
+
+    await expect(accept(partner, issued.token)).resolves.toMatchObject({ membershipId: other.membership.id });
   });
 });
 

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { sha256 } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import type {
   FreezeCategory,
@@ -174,7 +175,7 @@ export async function createManualPayment(
 export async function createMembershipInvite(
   membershipId: string,
   invitedById: string,
-  overrides: { email?: string; createdAt?: Date; expiresAt?: Date } = {},
+  overrides: { email?: string; token?: string; createdAt?: Date; expiresAt?: Date } = {},
 ) {
   const createdAt = overrides.createdAt ?? new Date();
   return db.membershipInvite.create({
@@ -182,7 +183,7 @@ export async function createMembershipInvite(
       membershipId,
       invitedById,
       email: overrides.email ?? `partner-${randomUUID()}@example.test`,
-      tokenHash: randomBytes(32).toString("hex"),
+      tokenHash: overrides.token === undefined ? randomBytes(32).toString("hex") : sha256(overrides.token),
       createdAt,
       expiresAt: overrides.expiresAt ?? new Date(createdAt.getTime() + 7 * DAY_MS),
     },
