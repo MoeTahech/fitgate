@@ -272,7 +272,11 @@ describe("getMyMemberships", () => {
     await createSeat(membershipId, former.id, { role: "PARTNER", joinedAt: at(-2 * HOUR), endedAt: at(-HOUR) });
 
     signInAs(owner);
-    expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: localMidnight(2026, 12, 17), canInvite: false });
+    expect((await getMyMemberships()).current[0]).toMatchObject({
+      partnerAvailableFrom: localMidnight(2026, 12, 17),
+      partnerCooldownOutlastsPeriod: false,
+      canInvite: false,
+    });
 
     signInAs(former);
     expect((await getMyMemberships()).past[0]).toMatchObject({ id: membershipId, partnerAvailableFrom: null, canInvite: false });
@@ -280,6 +284,25 @@ describe("getMyMemberships", () => {
     vi.setSystemTime(localMidnight(2026, 12, 17));
     signInAs(owner);
     expect((await getMyMemberships()).current[0]).toMatchObject({ partnerAvailableFrom: null, canInvite: true });
+  });
+
+  it("reports a partner cooldown that outlasts the membership's period without its date", async () => {
+    const owner = await createUser();
+    // The cooldown runs to 17 December; the period ends at closing on 10 December.
+    const membership = await createOwnedMembership(owner, await createCouplesPlan(), {
+      startsAt: at(-20 * DAY),
+      currentPeriodEnd: new Date("2026-12-10T20:00:00.000Z"),
+    });
+    const former = await createUser();
+    await createSeat(membership.id, former.id, { role: "PARTNER", joinedAt: at(-2 * HOUR), endedAt: at(-HOUR) });
+
+    signInAs(owner);
+    expect((await getMyMemberships()).current[0]).toMatchObject({
+      id: membership.id,
+      partnerAvailableFrom: null,
+      partnerCooldownOutlastsPeriod: true,
+      canInvite: false,
+    });
   });
 
   it("reports no partner cooldown on a single plan or without partner history", async () => {
@@ -309,7 +332,7 @@ describe("getMyMemberships", () => {
     expect(lapsed.freezeRequest).toMatchObject({ state: "available" });
   });
 
-  it("reports the plan's freeze days left for a freeze ending on the earliest start day, at most 30", async () => {
+  it("reports the plan's freeze days left for a freeze ending on the earliest start day, over the 30 a single freeze may last", async () => {
     const member = await createUser();
     const threeMonths = await createOwnedMembership(member, await createThreeMonthPlan(), { startsAt: at(-200 * DAY), currentPeriodEnd: at(60 * DAY) });
     // 10 days inside the 12 months ending on 4 December 2026, and 5 before them.
@@ -321,7 +344,7 @@ describe("getMyMemberships", () => {
 
     const yearly = await manualMembership({ plan: await createYearlyPlan() });
     signInAs(yearly.member);
-    expect((await getMyMemberships()).current[0].freezeRequest).toMatchObject({ state: "available", daysLeft: 30, capDays: 60 });
+    expect((await getMyMemberships()).current[0].freezeRequest).toMatchObject({ state: "available", daysLeft: 60, capDays: 60 });
   });
 
   it("tells the owner when the plan has no freezes or the cap is used up", async () => {

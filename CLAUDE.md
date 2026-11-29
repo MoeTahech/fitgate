@@ -143,8 +143,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   status filters mirror `effectiveStatus`), never writes, and returns the gym `timeZone`.
   `getPaymentCurrency(paymentId)` (admin) gives the refund action a payment's currency; the form
   never sends it. The member read model reports `freezeRequest` (`available` with `daysLeft`, a
-  lower bound, and `capDays`; `not_on_plan`; `no_days_left`), `partnerAvailableFrom` and
-  `canInvite`; a freeze's `category` is null for a partner.
+  lower bound, and `capDays`; `not_on_plan`; `no_days_left`), `partnerAvailableFrom` (null when the
+  cooldown outlasts the period: `partnerCooldownOutlastsPeriod`) and `canInvite`; a freeze's `category` is null for a partner.
 - Membership pages: member `/account/membership` and admin `/admin/members[/[userId]]`,
   `/admin/memberships[/[id]]`, `/admin/payments`. A page's data component sits in a sibling file
   (`members-list.tsx`, …) because `page.tsx` may only export what Next allows. `admin/layout.tsx`
@@ -170,7 +170,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - `src/lib/memberships-ui/` (client-safe): `labels.ts` (incl. `FREEZE_CATEGORY_LABELS`); `display.ts`
   (period, freeze and correction text, record-payment notice; show a period end only through
   `formatPeriodEnd`/`formatPeriodEndDay`, never `formatDay(end)`, since a midnight end would show
-  the next day; `changePlanOptions` for the member page's change-plan hint; `paymentHistoryLines`: recorder, reference, note,
+  the next day, and a payment's covered days only through `paymentCoversText`, which starts an
+  extension on the day after the previous end; `changePlanOptions` for the member page's
+  change-plan hint (owned manual recurring base only); `paymentHistoryLines`: recorder, reference, note,
   void/refund who/when/why, admin pages only); `messages.ts` (typed `Record` per audience over
   every `MembershipErrorCode`, so a new code fails `tsc`); `forms.ts` (schemas shared by client
   and server, `ActionResult`); `use-membership-form.ts` (`useMembershipForm(action, schema)` for

@@ -14,6 +14,7 @@ import {
   formatPeriodEnd,
   formatPeriodEndDay,
   pastEntry,
+  paymentCoversText,
   periodText,
   paymentHistoryLines,
   recordPaymentNotice,
@@ -256,9 +257,11 @@ describe("changePlanOptions", () => {
   const classPack = plan({ id: "pack", name: "Class Pack", type: "ADDON", billing: "ONE_TIME", intervalMonths: null });
   const all = [basic, premium, couples, dayPass, gymTrial, classPack];
 
-  const holding = (current: JoinablePlan, role: "OWNER" | "PARTNER" = "OWNER"): Pick<MyMembership, "plan" | "seat">[] => [
-    { plan: current, seat: { role, joinedAt: NOW, endedAt: null } },
-  ];
+  const holding = (
+    current: JoinablePlan,
+    role: "OWNER" | "PARTNER" = "OWNER",
+    source: MyMembership["source"] = "MANUAL",
+  ): Pick<MyMembership, "plan" | "seat" | "source">[] => [{ plan: current, seat: { role, joinedAt: NOW, endedAt: null }, source }];
   const ids = (plans: readonly JoinablePlan[]) => plans.map((p) => p.id);
 
   it("lists the other recurring base plans for an owner, never their own plan", () => {
@@ -281,6 +284,10 @@ describe("changePlanOptions", () => {
     expect(changePlanOptions(all, holding(gymTrial))).toEqual([]);
   });
 
+  it("returns nothing for an online subscription, which the front desk can't switch", () => {
+    expect(changePlanOptions(all, holding(basic, "OWNER", "STRIPE"))).toEqual([]);
+  });
+
   it("returns nothing for an owner who only holds an add-on", () => {
     expect(changePlanOptions(all, holding(classPack))).toEqual([]);
   });
@@ -291,6 +298,30 @@ describe("changePlanOptions", () => {
 
   it("returns nothing when no other plan is on offer", () => {
     expect(changePlanOptions([basic], holding(basic))).toEqual([]);
+  });
+});
+
+describe("paymentCoversText", () => {
+  // 26 Nov 2026, 14:37 in Beirut; the first period ends at closing (21:00) on 26 Dec.
+  const membershipStart = new Date("2026-11-26T12:37:00.000Z");
+  const firstEnd = new Date("2026-12-26T19:00:00.000Z");
+  const extensionEnd = new Date("2027-01-26T19:00:00.000Z");
+
+  it("starts the first payment on the membership's start day", () => {
+    expect(paymentCoversText({ periodStart: membershipStart, periodEnd: firstEnd }, membershipStart, TZ)).toBe("26 Nov 2026 – 26 Dec 2026");
+  });
+
+  it("starts an extension on the day after the previous period's last day, so no day shows twice", () => {
+    expect(paymentCoversText({ periodStart: firstEnd, periodEnd: extensionEnd }, membershipStart, TZ)).toBe("27 Dec 2026 – 26 Jan 2027");
+  });
+
+  it("starts an extension after a midnight end on that end's day", () => {
+    const midnightEnd = startOfZonedDay({ year: 2026, month: 12, day: 27 }, TZ);
+    expect(paymentCoversText({ periodStart: midnightEnd, periodEnd: extensionEnd }, membershipStart, TZ)).toBe("27 Dec 2026 – 26 Jan 2027");
+  });
+
+  it("uses the start's day without a membership", () => {
+    expect(paymentCoversText({ periodStart: firstEnd, periodEnd: extensionEnd }, null, TZ)).toBe("26 Dec 2026 – 26 Jan 2027");
   });
 });
 

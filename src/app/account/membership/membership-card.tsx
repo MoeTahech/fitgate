@@ -26,8 +26,8 @@ function Subsection({ title, children }: { title: string; children: ReactNode })
 }
 
 function Partners({ membership, timeZone }: { membership: MyMembership; timeZone: string }) {
-  const { partners, pendingInvite, canInvite, partnerAvailableFrom } = membership;
-  if (partners.length === 0 && !pendingInvite && !canInvite && !partnerAvailableFrom) return null;
+  const { partners, pendingInvite, canInvite, partnerAvailableFrom, partnerCooldownOutlastsPeriod } = membership;
+  if (partners.length === 0 && !pendingInvite && !canInvite && !partnerAvailableFrom && !partnerCooldownOutlastsPeriod) return null;
   return (
     <Subsection title="Partner">
       {partners.map((partner) => (
@@ -53,6 +53,8 @@ function Partners({ membership, timeZone }: { membership: MyMembership; timeZone
         <InviteForm membershipId={membership.id} />
       ) : partnerAvailableFrom ? (
         <p className="text-sm text-muted-foreground">You can invite a new partner from {formatDay(partnerAvailableFrom, timeZone)}.</p>
+      ) : partnerCooldownOutlastsPeriod ? (
+        <p className="text-sm text-muted-foreground">A new partner can&apos;t join before this membership ends.</p>
       ) : null}
     </Subsection>
   );

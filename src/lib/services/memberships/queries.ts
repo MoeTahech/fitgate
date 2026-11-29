@@ -20,7 +20,7 @@ import { db } from "@/lib/db";
 import { userListQuery } from "@/lib/services/users";
 import { addDaysZoned, localDateOf, startOfZonedDay, zonedParts } from "@/lib/time";
 import { correctionOptions, LATEST_VALID_PAYMENT_ORDER, type CorrectionOptions } from "./corrections";
-import { FREEZE_LEAD_DAYS, MAX_FREEZE_DAYS } from "./freezes";
+import { FREEZE_LEAD_DAYS } from "./freezes";
 import { getGymClock, VALID_PAYMENT_STATUSES } from "./internal";
 import {
   computePeriod,
@@ -219,8 +219,9 @@ export type MyFreeze = {
 /**
  * Whether the owner can request a freeze (owner of a running manual membership on a recurring base
  * plan only):
- * - `available`: from `earliestStart`, with `daysLeft` (at most 30) of the plan's `capDays` for a
- *   freeze ending on that day (decision 8: a lower bound; a later freeze can have more, never fewer);
+ * - `available`: from `earliestStart`, with `daysLeft` of the plan's `capDays` for a freeze ending
+ *   on that day (decision 8: a lower bound; a later freeze can have more, never fewer). One freeze
+ *   still lasts at most `MAX_FREEZE_DAYS`;
  * - `not_on_plan`: the plan's cap is 0;
  * - `no_days_left`: the cap is used up for a freeze ending on the earliest start day.
  * Null when no freeze can be requested now (another one is open, or the period ends too soon).
@@ -251,10 +252,12 @@ export type MyMembership = MembershipStanding & {
   /** Owner only: whether a freeze can be requested, and the plan's cap. */
   freezeRequest: FreezeRequestState | null;
   /**
-   * Owner of a running shared membership only: while the partner cooldown runs, the start of the
-   * local day a new partner can join from; null otherwise.
+   * Owner of a running shared membership only: while the partner cooldown runs and ends before the
+   * current period does, the start of the local day a new partner can join from; null otherwise.
    */
   partnerAvailableFrom: Date | null;
+  /** Owner of a running shared membership only: the partner cooldown runs until the period ends or later. */
+  partnerCooldownOutlastsPeriod: boolean;
   /** Owner only: a partner can be invited (running, usable, shared plan, free seat, no cooldown). */
   canInvite: boolean;
 };
@@ -271,6 +274,8 @@ export type MyPayment = {
   periodStart: Date | null;
   periodEnd: Date | null;
   paidAt: Date | null;
+  /** The membership's current period start, which tells an extension from the first payment. */
+  membershipPeriodStart: Date | null;
 };
 
 export type MyMembershipsView = {
@@ -310,7 +315,7 @@ function freezeRequestState(m: FreezableMembership, canAct: boolean, now: Date, 
   if (earliestStart.getTime() >= m.currentPeriodEnd.getTime() || m.freezes.some((f) => isOpenFreeze(f, now))) return null;
   const left = freezeDaysLeft({ capDays, freezes: m.freezes, lastDay: localDateOf(earliestStart, timeZone), timeZone });
   if (left === 0) return { state: "no_days_left", capDays };
-  return { state: "available", earliestStart, daysLeft: Math.min(MAX_FREEZE_DAYS, left), capDays };
+  return { state: "available", earliestStart, daysLeft: left, capDays };
 }
 
 /** When the last partner seat on each of the memberships ended, for the partner cooldown. */
@@ -384,7 +389,7 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
         periodStart: true,
         periodEnd: true,
         paidAt: true,
-        membership: { select: { plan: { select: { name: true } } } },
+        membership: { select: { currentPeriodStart: true, plan: { select: { name: true } } } },
       },
     }),
     getGymClock(db),
@@ -408,6 +413,7 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
     const partnerEndedAt = ownsRunningShared(seat) ? lastPartnerEnd(m.id) : null;
     const availableFrom = partnerEndedAt ? partnerAvailableFrom(partnerEndedAt, clock.timeZone) : null;
     const partnerCooldownUntil = availableFrom !== null && now.getTime() < availableFrom.getTime() ? availableFrom : null;
+    const cooldownOutlastsPeriod = partnerCooldownUntil !== null && partnerCooldownUntil.getTime() >= m.currentPeriodEnd.getTime();
 
     const view: MyMembership = {
       id: m.id,
@@ -434,7 +440,8 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
           reason: isOwner ? f.reason : null,
         })),
       freezeRequest: freezeRequestState(m, isOwner && seatOpen && running, now, clock.timeZone),
-      partnerAvailableFrom: partnerCooldownUntil,
+      partnerAvailableFrom: partnerCooldownUntil !== null && !cooldownOutlastsPeriod ? partnerCooldownUntil : null,
+      partnerCooldownOutlastsPeriod: cooldownOutlastsPeriod,
       canInvite:
         isOwner &&
         seatOpen &&
@@ -451,7 +458,11 @@ export async function getMyMemberships(): Promise<MyMembershipsView> {
     timeZone: clock.timeZone,
     current,
     past,
-    payments: payments.map(({ membership, ...payment }) => ({ ...payment, planName: membership?.plan.name ?? null })),
+    payments: payments.map(({ membership, ...payment }) => ({
+      ...payment,
+      planName: membership?.plan.name ?? null,
+      membershipPeriodStart: membership?.currentPeriodStart ?? null,
+    })),
   };
 }
 

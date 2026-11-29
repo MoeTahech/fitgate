@@ -8,7 +8,7 @@ import type {
   RecordablePlan,
 } from "@/lib/services/memberships/queries";
 import { freezeDisplayStatus, periodLastDay, type FreezeWindow } from "@/lib/services/memberships/rules";
-import { addDaysZoned, formatLocal, formatLocalDate, formatLocalTime, localDateOf, zonedParts } from "@/lib/time";
+import { addDaysToDate, addDaysZoned, formatLocal, formatLocalDate, formatLocalTime, localDateOf, zonedParts } from "@/lib/time";
 import { CONFLICT_REASON_MESSAGES, switchLossText } from "./messages";
 
 const DATE_ONLY = { dateStyle: "medium" } as const;
@@ -106,11 +106,17 @@ export function canCancelFreeze(f: FreezeWindow, now: Date): boolean {
 
 /**
  * The plans to show a member who could change plan: the other recurring base plans, when they own
- * a current recurring base membership (not a Day Pass or Gym Trial, not a partner seat). Trials,
- * the Day Pass and add-ons never appear. Empty for anyone else.
+ * a current manual recurring base membership (not a Day Pass or Gym Trial, not a partner seat, not
+ * an online subscription, which the front desk can't switch). Trials, the Day Pass and add-ons
+ * never appear. Empty for anyone else.
  */
-export function changePlanOptions(plans: readonly JoinablePlan[], current: readonly Pick<MyMembership, "plan" | "seat">[]): JoinablePlan[] {
-  const owned = current.find(({ plan, seat }) => seat.role === "OWNER" && plan.type === "BASE" && plan.billing === "RECURRING");
+export function changePlanOptions(
+  plans: readonly JoinablePlan[],
+  current: readonly Pick<MyMembership, "plan" | "seat" | "source">[],
+): JoinablePlan[] {
+  const owned = current.find(
+    ({ plan, seat, source }) => seat.role === "OWNER" && source === "MANUAL" && plan.type === "BASE" && plan.billing === "RECURRING",
+  );
   if (!owned) return [];
   return plans.filter(
     (plan) => plan.id !== owned.plan.id && plan.type === "BASE" && plan.billing === "RECURRING" && plan.trialKind === null,
@@ -127,6 +133,23 @@ export type PastEntry = { status: MembershipStatus | "LEFT"; endedAt: Date | nul
  */
 export function pastEntry(m: { status: MembershipStatus; endedAt: Date | null; seat: { endedAt: Date | null } }): PastEntry {
   return isEndedStatus(m.status) ? { status: m.status, endedAt: m.endedAt } : { status: "LEFT", endedAt: m.seat.endedAt };
+}
+
+// ─── Payment periods ─────────────────────────────────────────────────────────
+
+/**
+ * The local days a payment covers, as "27 Dec 2026 – 26 Jan 2027". An extension (its period
+ * starts after the membership's current period start) starts at the previous end, so it covers
+ * from the day after that end's last day; the first payment covers from its start's day.
+ */
+export function paymentCoversText(
+  payment: { periodStart: Date; periodEnd: Date },
+  membershipPeriodStart: Date | null,
+  timeZone: string,
+): string {
+  const isExtension = membershipPeriodStart !== null && payment.periodStart.getTime() > membershipPeriodStart.getTime();
+  const firstDay = isExtension ? addDaysToDate(periodLastDay(payment.periodStart, timeZone), 1) : localDateOf(payment.periodStart, timeZone);
+  return `${formatLocalDate(firstDay)} – ${formatPeriodEndDay(payment.periodEnd, timeZone)}`;
 }
 
 // ─── Payment corrections ─────────────────────────────────────────────────────

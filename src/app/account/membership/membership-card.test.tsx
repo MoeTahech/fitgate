@@ -50,6 +50,7 @@ function membership(overrides: Partial<MyMembership> = {}): MyMembership {
     freezes: [],
     freezeRequest: null,
     partnerAvailableFrom: null,
+    partnerCooldownOutlastsPeriod: false,
     canInvite: false,
     ...overrides,
   };
@@ -269,6 +270,12 @@ describe("MembershipCard freezes", () => {
     expect(textOf(root)).toContain("12 of 60 freeze days left (per 12 months)");
   });
 
+  it("shows the whole balance above 30, with 30 days as the limit for one freeze", () => {
+    const root = render({ freezeRequest: { ...request, daysLeft: 60, capDays: 60 } });
+    expect(textOf(root)).toContain("60 of 60 freeze days left (per 12 months)");
+    expect(textOf(root)).toContain("Whole days, up to 30.");
+  });
+
   it("explains a plan without freezes, with no form", () => {
     const root = render({ freezeRequest: { state: "not_on_plan" } });
     expect(textOf(root)).toContain("Couples Premium doesn't include freezes. Ask at the front desk about plans that do.");
@@ -297,6 +304,15 @@ describe("MembershipCard partner cooldown", () => {
   it("renders the partner section for this line alone", () => {
     const root = render({ partnerAvailableFrom: availableFrom });
     expect(textOf(root)).toContain("Partner");
+    expect(buttonLabels(root)).toEqual([]);
+  });
+
+  it("says no new partner can join when the cooldown outlasts the membership, with no date or invite form", () => {
+    const root = render({ partnerCooldownOutlastsPeriod: true });
+    expect(textOf(root)).toContain("Partner");
+    expect(textOf(root)).toContain("A new partner can't join before this membership ends.");
+    expect(textOf(root)).not.toContain("You can invite a new partner from");
+    expect(find(root, byAttr("name", "email"))).toBeUndefined();
     expect(buttonLabels(root)).toEqual([]);
   });
 

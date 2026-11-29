@@ -192,7 +192,9 @@ that show ends.
 - Switch every period-end display to `formatPeriodEnd`/`formatPeriodEndDay`, so a midnight end
   doesn't show the next day:
   - `periodText` and its `endsAtClosing` branch;
-  - payment "covers" ranges (member and admin);
+  - payment "covers" ranges (member and admin), through `paymentCoversText`: an extension
+    (period start after the membership's current period start) starts on the day after
+    `periodLastDay(periodStart)`, so no day shows in two rows;
   - extend card "new end";
   - members list "Until" and the memberships list end column;
   - pending freezes "Current end";
@@ -223,7 +225,8 @@ Files: `errors.ts`, `freezes.ts`, `rules.ts`, `queries.ts`, `memberships-ui/mess
   - `MyFreeze.category` for the owner, `null` for a partner.
   - `freezeRequest` becomes one of:
     - `{ state: "available"; earliestStart; daysLeft; capDays }`: today's conditions, with
-      `daysLeft = min(MAX_FREEZE_DAYS, freezeDaysLeft(…, earliestStart day))` (decision 8);
+      `daysLeft = freezeDaysLeft(…, earliestStart day)` (decision 8), not capped at
+      `MAX_FREEZE_DAYS`: the hint shows the 12-month balance, the last-day field the 30-day limit;
     - `{ state: "not_on_plan" }`: whenever the owner's manual recurring base has cap 0;
     - `{ state: "no_days_left"; capDays }`;
     - `null`.
@@ -266,8 +269,10 @@ Files: `invites.ts`, `errors.ts`, `rules.ts` (pure `partnerAvailableFrom(lastEnd
   throws `PARTNER_COOLDOWN { availableFrom: isoDate }`.
 - Called in `assertInvitable` (create and resend) and in `acceptMembershipInvite` after the seat
   check. `AcceptOutcome.fail` gains `details`. The invite stays `PENDING` on this failure.
-- Read model: `MyMembership.partnerAvailableFrom: Date | null` (owner, during the cooldown).
-  `canInvite` is false while it is set.
+- Read model: `MyMembership.partnerAvailableFrom: Date | null` (owner, during the cooldown, and
+  only when the cooldown ends before the current period does); otherwise
+  `partnerCooldownOutlastsPeriod: true`, and the card says "A new partner can't join before this
+  membership ends." `canInvite` is false during the cooldown either way.
 - New code and copy:
 
   | Code | Member | Admin |
@@ -302,7 +307,8 @@ Files:
     and still renders when only that line applies.
 - `membership-view.tsx`: a `ChangePlanHint` section from `listJoinablePlans()`, filtered by a pure
   `changePlanOptions(plans, current)` in `display.ts`. It is shown only when the viewer owns a
-  current recurring BASE membership (not a Day Pass or Gym Trial) and there are options. It
+  current manual recurring BASE membership (not a Day Pass or Gym Trial; a Stripe base can't be
+  switched at the desk, `STRIPE_BASE`) and there are options. It
   lists names and prices, plus the fixed sentence (decision 9).
 - `src/app/invite/membership/[token]/actions.ts`: map `PARTNER_COOLDOWN` with the date, using the
   `messages.ts` helper.
@@ -372,7 +378,9 @@ Tests:
   previous day's end.
 - **Cancel after an hours change** gives the new closing time, not the exact end before approval.
   This follows decision 6 (the closing time is read when the end is computed). It is tested and
-  documented.
+  documented. Likewise, approve then cancel on a legacy end (e.g. 14:37) leaves it at closing time
+  on the same day: the round trip keeps the last day, not the time. Accepted; no previous end is
+  stored on the freeze.
 - **The cap resets with a new membership** (switch, or a late payer's new membership), because
   the spec counts per membership.
 - **A refused invite counts toward the rate limit.** `consumeRateLimit` runs before the
