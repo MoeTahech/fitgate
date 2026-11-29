@@ -499,10 +499,10 @@ indexes live as raw SQL in the migrations.
         `docs/plans/ui-foundation.md`). Done.
      3. Pages PR: member membership page, admin members, memberships, and
         payments pages (plan in `docs/plans/memberships-ui.md`). Done.
-     4. **Membership usage limits** (in progress; plan in
-        `docs/plans/membership-usage-limits.md`): partner cooldown, per-plan freeze cap
-        (freezes only on plans that allow them), a freeze reason category, a change plan
-        hint, and end-of-day period ends (see Membership usage limits).
+     4. **Membership usage limits** (plan in `docs/plans/membership-usage-limits.md`):
+        partner cooldown, per-plan freeze cap (freezes only on plans that allow them), a
+        freeze reason category, a change plan hint, and end-of-day period ends (see
+        Membership usage limits). Done.
    - **2b — Stripe:** Checkout, subscriptions (incl. multi-month plans and promo
      codes), webhooks, Stripe-driven membership status, Stripe purchase of
      couples plans, Stripe membership freezes (pause in Stripe).
