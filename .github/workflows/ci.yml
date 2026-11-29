@@ -127,6 +127,7 @@ jobs:
             if curl --silent --show-error --fail --max-time 2 \
                 -X POST \
                 -H "Authorization: Bearer ${UPSTASH_REDIS_REST_TOKEN}" \
+                -H "Content-Type: application/json" \
                 -d '["PING"]' \
                 "${UPSTASH_REDIS_REST_URL}" | grep -q PONG; then
               echo "SRH ready after ${attempt} attempt(s)"
