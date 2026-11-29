@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/empty-state";
 import { TextLink } from "@/components/text-link";
 import { requirePageUser } from "@/lib/auth/session";
 import { formatDay, formatPeriodEndDay, freezeDaysText } from "@/lib/memberships-ui/display";
+import { FREEZE_CATEGORY_LABELS } from "@/lib/memberships-ui/labels";
 import { listPendingFreezes } from "@/lib/services/memberships/queries";
 import { ApproveFreezeButton, RejectFreezeButton } from "./row-actions";
 
@@ -46,6 +47,7 @@ export async function PendingFreezes() {
               cell: (freeze) => (
                 <>
                   <p>{freezeDaysText(freeze, timeZone)}</p>
+                  <p className="text-muted-foreground">Reason: {FREEZE_CATEGORY_LABELS[freeze.category]}</p>
                   <p className="text-muted-foreground">Current end {formatPeriodEndDay(freeze.currentPeriodEnd, timeZone)}</p>
                 </>
               ),
@@ -60,7 +62,7 @@ export async function PendingFreezes() {
                   <ApproveFreezeButton freezeId={freeze.id} />
                   <RejectFreezeButton
                     freezeId={freeze.id}
-                    description={`${freeze.owner.name} asked to freeze ${freeze.planName}: ${freezeDaysText(freeze, timeZone)}. Rejecting leaves the membership as it is.`}
+                    description={`${freeze.owner.name} asked to freeze ${freeze.planName}: ${freezeDaysText(freeze, timeZone)}. Reason: ${FREEZE_CATEGORY_LABELS[freeze.category]}. Rejecting leaves the membership as it is.`}
                   />
                 </div>
               ),

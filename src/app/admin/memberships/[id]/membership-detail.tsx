@@ -10,7 +10,7 @@ import { TextLink } from "@/components/text-link";
 import { Card, CardContent } from "@/components/ui/card";
 import { requirePageUser } from "@/lib/auth/session";
 import { canCancelFreeze, formatDay, freezeDayCount, freezeDaysText, periodText, pluralDays } from "@/lib/memberships-ui/display";
-import { CREDIT_REASON_LABELS, MEMBER_ROLE_LABELS, MEMBERSHIP_SOURCE_LABELS } from "@/lib/memberships-ui/labels";
+import { CREDIT_REASON_LABELS, FREEZE_CATEGORY_LABELS, MEMBER_ROLE_LABELS, MEMBERSHIP_SOURCE_LABELS } from "@/lib/memberships-ui/labels";
 import { getMembershipDetail, type MembershipDetail, type MembershipDetailInvite } from "@/lib/services/memberships/queries";
 import { formatLocal } from "@/lib/time";
 import { ExtendCard } from "../extend-card";
@@ -167,6 +167,7 @@ function Freezes({ detail, now }: { detail: MembershipDetail; now: Date }) {
             cell: (freeze) => (
               <Lines>
                 <p>{freezeDaysText(freeze, timeZone)}</p>
+                <Muted>Reason: {FREEZE_CATEGORY_LABELS[freeze.category]}</Muted>
                 <div>
                   <FreezeStatusBadge status={freeze.status} />
                 </div>
@@ -188,7 +189,7 @@ function Freezes({ detail, now }: { detail: MembershipDetail; now: Date }) {
                     {freeze.decidedByName ? ` by ${freeze.decidedByName}` : ""}
                   </Muted>
                 ) : null}
-                {freeze.reason ? <Muted>Reason: {freeze.reason}</Muted> : null}
+                {freeze.reason ? <Muted>Rejected: {freeze.reason}</Muted> : null}
               </Lines>
             ),
           },

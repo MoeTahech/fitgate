@@ -373,6 +373,39 @@ describe("freeze decisions", () => {
     expect(cache.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("refuses an approval over the plan's cap, with the days left, and changes nothing", async () => {
+    const { membershipId, owner, freeze } = await recorded();
+    // 24 completed days in November plus the 7 requested make 31 of the plan's 30.
+    await createFreeze(membershipId, owner.id, {
+      status: "COMPLETED",
+      startsAt: new Date("2026-10-31T22:00:00.000Z"),
+      endsAt: new Date("2026-11-24T22:00:00.000Z"),
+    });
+
+    const result = await approveFreezeAction(IDLE, form({ freezeId: freeze.id }));
+
+    expect(result).toEqual({
+      status: "error",
+      message: "Approving would go over the plan's 30 freeze days per 12 months (6 left for these dates).",
+    });
+    expect(result).toEqual(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 6, capDays: 30 } }, "admin"));
+    expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({
+      status: "REQUESTED",
+      decidedById: null,
+      decidedAt: null,
+    });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
+  });
+
+  it("refuses an approval once the plan no longer includes freezes, and changes nothing", async () => {
+    const { plan, membershipId, freeze } = await recorded();
+    await db.plan.update({ where: { id: plan.id }, data: { maxFreezeDaysPerYear: 0 } });
+
+    await expect(approveFreezeAction(IDLE, form({ freezeId: freeze.id }))).resolves.toEqual(adminError("FREEZE_NOT_ON_PLAN"));
+    expect(await db.membershipFreeze.findUniqueOrThrow({ where: { id: freeze.id } })).toMatchObject({ status: "REQUESTED" });
+    expect(await db.membership.findUniqueOrThrow({ where: { id: membershipId } })).toMatchObject({ currentPeriodEnd: MAR_2 });
+  });
+
   it("explains that a freeze which has started can no longer be approved", async () => {
     const { freeze } = await recorded();
     vi.setSystemTime(new Date(DEC_4.getTime() + HOUR));
