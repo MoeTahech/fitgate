@@ -5,8 +5,9 @@ import { FreezeCategory } from "@/generated/prisma/enums";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/services/audit";
 import { addDaysToDate, addDaysZoned, localDaysBetween, startOfZonedDay, zonedParts, type LocalDate } from "@/lib/time";
-import { MembershipError, toMembershipError, type FreezeDatesDetails } from "./errors";
+import { MembershipError, toMembershipError, type FreezeDatesDetails, type FreezeLimitDetails } from "./errors";
 import {
+  approvedFreezes,
   authorizeOwnerOrAdmin,
   getGymClock,
   lockMembership,
@@ -18,7 +19,7 @@ import {
   type LockedUser,
   type Tx,
 } from "./internal";
-import { freezeLocalDays, isEnded, isOverdue, shiftPeriodEnd, type GymClock } from "./rules";
+import { freezeDaysLeft, freezeLocalDays, isEnded, isOverdue, shiftPeriodEnd, type GymClock } from "./rules";
 import { FREEZE_LEAD_DAYS, ipHashSchema, localDateSchema, MAX_FREEZE_DAYS, noteSchema, userIdSchema } from "./schemas";
 
 export { FREEZE_LEAD_DAYS, MAX_FREEZE_DAYS };
@@ -92,6 +93,25 @@ function assertFreezable(membership: LockedMembership, now: Date): void {
   }
 }
 
+/** A plan with a cap of 0 can't be frozen (decision 2). */
+function assertFreezeOnPlan(membership: LockedMembership): void {
+  if (membership.plan.maxFreezeDaysPerYear === 0) throw new MembershipError("FREEZE_NOT_ON_PLAN");
+}
+
+/**
+ * The freeze's days, added to the membership's approved and completed freezes inside the 12 months
+ * ending on its last day, must stay within the plan's cap (decision 3).
+ */
+async function assertWithinFreezeCap(tx: Tx, membership: LockedMembership, freeze: FreezeDays, timeZone: string): Promise<void> {
+  const capDays = membership.plan.maxFreezeDaysPerYear;
+  const { lastDay } = freezeLocalDays(freeze, timeZone);
+  const daysLeft = freezeDaysLeft({ capDays, freezes: await approvedFreezes(tx, membership.id), lastDay, timeZone });
+  if (freezeDays(freeze, timeZone) > daysLeft) {
+    const details: FreezeLimitDetails = { daysLeft, capDays };
+    throw new MembershipError("FREEZE_LIMIT_REACHED", details);
+  }
+}
+
 function assertStartsBeforePeriodEnd(membership: LockedMembership, startsAt: Date): void {
   if (startsAt.getTime() >= membership.currentPeriodEnd.getTime()) throw invalidDates("AFTER_PERIOD_END");
 }
@@ -129,8 +149,10 @@ async function settleFreezes(tx: Tx, membershipId: string, now: Date): Promise<v
   });
 }
 
+type FreezeDays = Pick<MembershipFreeze, "startsAt" | "endsAt">;
+
 /** The whole local days a freeze covers. */
-function freezeDays(freeze: MembershipFreeze, timeZone: string): number {
+function freezeDays(freeze: FreezeDays, timeZone: string): number {
   const { firstDay, lastDay } = freezeLocalDays(freeze, timeZone);
   return localDaysBetween(firstDay, lastDay) + 1;
 }
@@ -206,8 +228,9 @@ function shiftDetails(periodShift: PeriodShift | null) {
 
 /**
  * The owner requests a freeze of whole local days `firstDay` to `lastDay` (inclusive) on a running
- * manual membership on a recurring base plan. It must last 1 to 30 days, start no earlier than the
- * day after tomorrow and before the period end, and no other freeze may be open.
+ * manual membership on a recurring base plan whose cap isn't 0, with a reason category (not
+ * audited). It must last 1 to 30 days, start no earlier than the day after tomorrow and before the
+ * period end, no other freeze may be open, and it must fit the plan's cap.
  */
 export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeResult> {
   const { userId, membershipId, firstDay, lastDay, category, ipHash } = requestInput.parse(input);
@@ -222,6 +245,7 @@ export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeRe
       requireActiveUser(await lockUsers(tx, [userId]), userId);
       const membership = await lockMembership(tx, membershipId);
       assertFreezable(membership, now);
+      assertFreezeOnPlan(membership);
 
       const { timeZone } = await getGymClock(tx);
       const { startsAt, endsAt } = freezeWindow(firstDay, lastDay, now, timeZone);
@@ -233,6 +257,7 @@ export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeRe
         select: { id: true },
       });
       if (open) throw new MembershipError("FREEZE_ALREADY_OPEN");
+      await assertWithinFreezeCap(tx, membership, { startsAt, endsAt }, timeZone);
 
       const freeze = await tx.membershipFreeze.create({
         data: { membershipId, requestedById: userId, status: "REQUESTED", category, startsAt, endsAt, createdAt: now },
@@ -254,10 +279,11 @@ export async function requestFreeze(input: RequestFreezeInput): Promise<FreezeRe
 }
 
 /**
- * An admin approves a requested freeze before it starts. The stored status stays ACTIVE; the
- * period end and the covered periods of valid payments from the freeze start on move later by the
- * freeze's days, to the end of the shifted last day, and the membership is not usable inside the
- * window.
+ * An admin approves a requested freeze before it starts, if the plan still allows freezes and it
+ * still fits the plan's cap (the cap may have been lowered since the request). The stored status
+ * stays ACTIVE; the period end and the covered periods of valid payments from the freeze start on
+ * move later by the freeze's days, to the end of the shifted last day, and the membership is not
+ * usable inside the window.
  */
 export async function approveFreeze(input: ApproveFreezeInput): Promise<FreezeResult> {
   const { actorId, freezeId, ipHash } = decisionInput.parse(input);
@@ -268,13 +294,15 @@ export async function approveFreeze(input: ApproveFreezeInput): Promise<FreezeRe
     requireActiveAdmin(users, actorId);
     assertOpenAndFuture(freeze, now, ["REQUESTED"]);
     assertFreezable(membership, now);
+    assertFreezeOnPlan(membership);
     assertStartsBeforePeriodEnd(membership, freeze.startsAt);
+    const clock = await getGymClock(tx);
+    await assertWithinFreezeCap(tx, membership, freeze, clock.timeZone);
 
     await tx.membershipFreeze.update({
       where: { id: freeze.id },
       data: { status: "APPROVED", decidedById: actorId, decidedAt: now },
     });
-    const clock = await getGymClock(tx);
     const periodShift = await shiftPaidDays(tx, membership, freeze.startsAt, freezeDays(freeze, clock.timeZone), clock);
     await audit(tx, {
       actorId,

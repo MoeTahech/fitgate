@@ -78,6 +78,7 @@ const FREEZE: MyFreeze = {
   status: "APPROVED",
   startsAt: startOfZonedDay({ year: 2026, month: 12, day: 10 }, TZ),
   endsAt: startOfZonedDay({ year: 2026, month: 12, day: 17 }, TZ),
+  category: "TRAVEL",
   reason: null,
 };
 
@@ -178,11 +179,19 @@ describe("MembershipCard as the owner", () => {
 });
 
 describe("MembershipCard freezes", () => {
-  const request = { earliestStart: startOfZonedDay({ year: 2026, month: 12, day: 4 }, TZ) };
+  const request = {
+    state: "available",
+    earliestStart: startOfZonedDay({ year: 2026, month: 12, day: 4 }, TZ),
+    daysLeft: 30,
+    capDays: 30,
+  } as const;
 
   it("shows the request form only when a freeze can be requested", () => {
     expect(find(render(), byAttr("name", "firstDay"))).toBeUndefined();
     expect(find(render(), byAttr("name", "lastDay"))).toBeUndefined();
+    for (const freezeRequest of [{ state: "not_on_plan" }, { state: "no_days_left", capDays: 30 }] as const) {
+      expect(find(render({ freezeRequest }), byAttr("name", "firstDay"))).toBeUndefined();
+    }
 
     const root = render({ freezeRequest: request });
     const first = find(root, byAttr("name", "firstDay"));

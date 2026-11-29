@@ -57,7 +57,8 @@ function Partners({ membership, timeZone }: { membership: MyMembership; timeZone
 
 function Freezes({ membership, timeZone, now }: { membership: MyMembership; timeZone: string; now: Date }) {
   const isOwner = membership.seat.role === "OWNER";
-  const { freezes, freezeRequest } = membership;
+  const { freezes } = membership;
+  const freezeRequest = membership.freezeRequest?.state === "available" ? membership.freezeRequest : null;
   if (freezes.length === 0 && !freezeRequest) return null;
   return (
     <Subsection title="Freezes">

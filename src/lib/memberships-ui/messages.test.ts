@@ -43,6 +43,8 @@ const ALL_CODES: Record<MembershipErrorCode, true> = {
   PAYMENT_NOT_VALID: true,
   NOT_OWNER: true,
   NOT_FREEZABLE: true,
+  FREEZE_NOT_ON_PLAN: true,
+  FREEZE_LIMIT_REACHED: true,
   INVALID_FREEZE_DATES: true,
   FREEZE_ALREADY_OPEN: true,
   FREEZE_NOT_FOUND: true,
@@ -178,6 +180,46 @@ describe("membershipErrorResult", () => {
       expect(result.fieldErrors).toBeUndefined();
       expect(result.message).toBeTruthy();
     });
+  });
+});
+
+describe("freeze cap codes", () => {
+  it("tells each audience the plan has no freezes", () => {
+    expect(membershipErrorResult({ code: "FREEZE_NOT_ON_PLAN" }, "member")).toEqual({
+      status: "error",
+      message: "Your plan doesn't include freezes.",
+    });
+    expect(membershipErrorResult({ code: "FREEZE_NOT_ON_PLAN" }, "admin").message).toBe("This membership's plan doesn't include freezes.");
+  });
+
+  it("gives the member the days left on the last day field", () => {
+    expect(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 20, capDays: 30 } }, "member")).toEqual({
+      status: "error",
+      fieldErrors: { lastDay: "Only 20 freeze days left for these dates (30 per 12 months). Choose a shorter freeze." },
+    });
+    expect(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 1, capDays: 30 } }, "member").fieldErrors?.lastDay).toBe(
+      "Only 1 freeze day left for these dates (30 per 12 months). Choose a shorter freeze.",
+    );
+    expect(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 0, capDays: 60 } }, "member").fieldErrors?.lastDay).toBe(
+      "No freeze days left for these dates. Your plan allows 60 per 12 months.",
+    );
+  });
+
+  it("gives the admin the cap and the days left as a form message", () => {
+    expect(membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details: { daysLeft: 4, capDays: 30 } }, "admin")).toEqual({
+      status: "error",
+      message: "Approving would go over the plan's 30 freeze days per 12 months (4 left for these dates).",
+    });
+  });
+
+  it("falls back to copy without numbers when the details are missing or don't parse", () => {
+    const malformed: (MembershipErrorDetails | undefined)[] = [undefined, { daysLeft: -1, capDays: 30 }, { daysLeft: 3, capDays: 0 }, { daysLeft: "3", capDays: 30 }];
+    for (const details of malformed) {
+      const member = membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details }, "member");
+      expect(member.fieldErrors?.lastDay).toBe("You don't have enough freeze days left for these dates. Choose a shorter freeze.");
+      const admin = membershipErrorResult({ code: "FREEZE_LIMIT_REACHED", details }, "admin");
+      expect(admin.message).toBe("Approving would go over the plan's freeze days per 12 months.");
+    }
   });
 });
 

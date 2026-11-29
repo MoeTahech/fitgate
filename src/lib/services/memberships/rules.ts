@@ -12,6 +12,7 @@ import {
   addDaysToDate,
   addMonthsToDate,
   localDateOf,
+  localDaysBetween,
   localElapsedMs,
   startOfZonedDay,
   zonedParts,
@@ -242,6 +243,46 @@ export function extendPeriod(plan: Pick<Plan, "intervalMonths">, currentEnd: Dat
 /** The first and last local day of a freeze: `endsAt` is the start of the day after the last. */
 export function freezeLocalDays(f: Pick<FreezeWindow, "startsAt" | "endsAt">, timeZone: string): { firstDay: LocalDate; lastDay: LocalDate } {
   return { firstDay: localDateOf(f.startsAt, timeZone), lastDay: addDaysToDate(localDateOf(f.endsAt, timeZone), -1) };
+}
+
+/**
+ * The first day of the 12-month freeze cap window that ends on `lastDay` (decision 3): the day
+ * after the same date 12 months earlier, clamped to the end of that month (29 Feb gives 28 Feb).
+ */
+export function freezeCapWindowStart(lastDay: LocalDate): LocalDate {
+  return addDaysToDate(addMonthsToDate(lastDay, -12), 1);
+}
+
+/**
+ * The local days of the approved and completed freezes that fall within the 12-month cap window
+ * ending on `lastDay` (inclusive). Only the days inside the window count.
+ */
+export function freezeDaysInWindow(freezes: readonly FreezeWindow[], lastDay: LocalDate, timeZone: string): number {
+  const windowFirst = freezeCapWindowStart(lastDay);
+  return freezes.filter(isFreezeInEffect).reduce((sum, f) => {
+    const days = freezeLocalDays(f, timeZone);
+    const from = localDaysBetween(windowFirst, days.firstDay) > 0 ? days.firstDay : windowFirst;
+    const to = localDaysBetween(days.lastDay, lastDay) > 0 ? days.lastDay : lastDay;
+    return sum + Math.max(0, localDaysBetween(from, to) + 1);
+  }, 0);
+}
+
+/**
+ * The freeze days still allowed for a freeze whose last day is `lastDay`: the plan's cap minus the
+ * days counted in the 12-month window ending that day (never below 0).
+ */
+export function freezeDaysLeft({
+  capDays,
+  freezes,
+  lastDay,
+  timeZone,
+}: {
+  capDays: number;
+  freezes: readonly FreezeWindow[];
+  lastDay: LocalDate;
+  timeZone: string;
+}): number {
+  return Math.max(0, capDays - freezeDaysInWindow(freezes, lastDay, timeZone));
 }
 
 /** A period end moved by `days` local days (back when negative), to the end of the shifted last day. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FreezeStatus, MembershipStatus } from "@/generated/prisma/client";
+import { addDaysToDate, startOfZonedDay } from "@/lib/time";
 import {
   PAST_DUE_GRACE_MS,
   canBookAt,
@@ -7,6 +8,9 @@ import {
   computePeriod,
   effectiveStatus,
   extendPeriod,
+  freezeCapWindowStart,
+  freezeDaysInWindow,
+  freezeDaysLeft,
   freezeDisplayStatus,
   freezeLocalDays,
   isAutoRenewing,
@@ -681,5 +685,77 @@ describe("freezeLocalDays", () => {
       firstDay: { year: 2027, month: 3, day: 21 },
       lastDay: { year: 2027, month: 3, day: 27 },
     });
+  });
+});
+
+/** A freeze of whole local days `first` to `last` (YYYY-MM-DD) in Beirut. */
+function localFreeze(first: string, last: string, status: FreezeStatus = "COMPLETED"): FreezeWindow {
+  const day = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
+  return {
+    status,
+    startsAt: startOfZonedDay(day(first), BEIRUT),
+    endsAt: startOfZonedDay(addDaysToDate(day(last), 1), BEIRUT),
+  };
+}
+
+describe("freezeCapWindowStart", () => {
+  it("starts the day after the same date 12 months earlier", () => {
+    expect(freezeCapWindowStart({ year: 2027, month: 12, day: 10 })).toEqual({ year: 2026, month: 12, day: 11 });
+    expect(freezeCapWindowStart({ year: 2027, month: 1, day: 1 })).toEqual({ year: 2026, month: 1, day: 2 });
+    expect(freezeCapWindowStart({ year: 2027, month: 12, day: 31 })).toEqual({ year: 2027, month: 1, day: 1 });
+  });
+
+  it("clamps a leap-day last day to 28 February the year before", () => {
+    expect(freezeCapWindowStart({ year: 2028, month: 2, day: 29 })).toEqual({ year: 2027, month: 3, day: 1 });
+    expect(freezeCapWindowStart({ year: 2029, month: 2, day: 28 })).toEqual({ year: 2028, month: 2, day: 29 });
+  });
+});
+
+describe("freezeDaysInWindow", () => {
+  const lastDay = { year: 2027, month: 12, day: 10 };
+
+  it("leaves out a freeze ending exactly 12 months before the last day, and counts one ending a day later", () => {
+    expect(freezeDaysInWindow([localFreeze("2026-12-01", "2026-12-10")], lastDay, BEIRUT)).toBe(0);
+    expect(freezeDaysInWindow([localFreeze("2026-12-01", "2026-12-11")], lastDay, BEIRUT)).toBe(1);
+  });
+
+  it("counts only the days inside the window, at both ends", () => {
+    expect(freezeDaysInWindow([localFreeze("2026-12-05", "2026-12-14")], lastDay, BEIRUT)).toBe(4);
+    expect(freezeDaysInWindow([localFreeze("2027-12-08", "2027-12-15", "APPROVED")], lastDay, BEIRUT)).toBe(3);
+    expect(freezeDaysInWindow([localFreeze("2027-12-11", "2027-12-15", "APPROVED")], lastDay, BEIRUT)).toBe(0);
+  });
+
+  it("adds up approved and completed freezes, and ignores requested, rejected and cancelled ones", () => {
+    const freezes = [
+      localFreeze("2027-02-01", "2027-02-10", "COMPLETED"),
+      localFreeze("2027-06-01", "2027-06-05", "APPROVED"),
+      localFreeze("2027-07-01", "2027-07-30", "REQUESTED"),
+      localFreeze("2027-08-01", "2027-08-30", "REJECTED"),
+      localFreeze("2027-09-01", "2027-09-30", "CANCELLED"),
+    ];
+    expect(freezeDaysInWindow(freezes, lastDay, BEIRUT)).toBe(15);
+  });
+
+  it("counts local days across both DST changes", () => {
+    const freezes = [localFreeze("2027-03-27", "2027-03-29"), localFreeze("2027-10-30", "2027-10-31")];
+    expect(freezeDaysInWindow(freezes, lastDay, BEIRUT)).toBe(5);
+  });
+
+  it("uses the clamped window for a leap-day last day", () => {
+    const leapDay = { year: 2028, month: 2, day: 29 };
+    expect(freezeDaysInWindow([localFreeze("2027-02-20", "2027-02-28")], leapDay, BEIRUT)).toBe(0);
+    expect(freezeDaysInWindow([localFreeze("2027-02-27", "2027-03-02")], leapDay, BEIRUT)).toBe(2);
+  });
+});
+
+describe("freezeDaysLeft", () => {
+  const lastDay = { year: 2027, month: 12, day: 10 };
+
+  it("is the cap minus the counted days, never below 0", () => {
+    const freezes = [localFreeze("2027-02-01", "2027-02-10")];
+    expect(freezeDaysLeft({ capDays: 30, freezes, lastDay, timeZone: BEIRUT })).toBe(20);
+    expect(freezeDaysLeft({ capDays: 30, freezes: [], lastDay, timeZone: BEIRUT })).toBe(30);
+    expect(freezeDaysLeft({ capDays: 5, freezes, lastDay, timeZone: BEIRUT })).toBe(0);
+    expect(freezeDaysLeft({ capDays: 0, freezes: [], lastDay, timeZone: BEIRUT })).toBe(0);
   });
 });

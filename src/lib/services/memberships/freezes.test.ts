@@ -1,23 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
+import type { FreezeStatus, PlanType } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { formatLocalTime } from "@/lib/time";
+import { addDaysToDate, formatLocalTime, startOfZonedDay } from "@/lib/time";
 import { resetDatabase } from "../../../../tests/support/database";
 import {
   createClassPackPlan,
   createCouplesPlan,
   createDayPassPlan,
+  createFreeze,
   createGymTrialPlan,
   createOwnedMembership,
+  createPlan,
   createSeat,
   createThreeMonthPlan,
   createUser,
+  createYearlyPlan,
 } from "../../../../tests/support/factories";
 import { expectMembershipError } from "../../../../tests/support/membership-errors";
 import { approveFreeze, cancelFreeze, rejectFreeze, requestFreeze, type RequestFreezeInput } from "./freezes";
 import { createManualMembership, extendManualMembership } from "./manual";
 import { effectiveStatus, isUsableAt } from "./rules";
 
+const TZ = "Asia/Beirut";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -55,12 +60,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A member with a manual Basic 3 months membership from now, plus `extensions` more 3-month periods. */
-async function manualMembership(extensions = 0) {
+/**
+ * A member with a manual membership from now on `plan` (a new Basic 3 months by default), plus
+ * `extensions` more periods.
+ */
+async function manualMembership(extensions = 0, plan?: { id: string }) {
   const admin = await createUser({ role: "ADMIN" });
   const member = await createUser();
-  const plan = await createThreeMonthPlan();
-  const created = await createManualMembership({ actorId: admin.id, userId: member.id, planId: plan.id, method: "CASH" });
+  const planId = (plan ?? (await createThreeMonthPlan())).id;
+  const created = await createManualMembership({ actorId: admin.id, userId: member.id, planId, method: "CASH" });
   const paymentIds = [created.paymentId];
   for (let i = 0; i < extensions; i++) {
     const extension = await extendManualMembership({ actorId: admin.id, membershipId: created.membershipId, method: "CASH" });
@@ -262,6 +270,149 @@ describe("requestFreeze", () => {
     const rejected = results.find((r) => r.status === "rejected");
     await expectMembershipError(Promise.reject(rejected?.reason), "FREEZE_ALREADY_OPEN");
     expect(await db.membershipFreeze.count()).toBe(1);
+  });
+});
+
+describe("freeze reason category", () => {
+  it("is required and must be one of the four categories", async () => {
+    const { member, membershipId } = await manualMembership();
+
+    await expect(request(member, membershipId, "2026-12-10", "2026-12-16", { category: undefined })).rejects.toThrow(ZodError);
+    await expect(
+      request(member, membershipId, "2026-12-10", "2026-12-16", { category: "VACATION" as never }),
+    ).rejects.toThrow(ZodError);
+    expect(await db.membershipFreeze.count()).toBe(0);
+
+    const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-16", { category: "INJURY_OR_ILLNESS" });
+    expect((await getFreeze(freezeId)).category).toBe("INJURY_OR_ILLNESS");
+    const [row] = await auditRows("membership_freeze.requested");
+    expect(row.details).not.toHaveProperty("category");
+    expect(JSON.stringify(row.details)).not.toContain("INJURY_OR_ILLNESS");
+  });
+});
+
+describe("freeze cap", () => {
+  /** A freeze of whole local days `first` to `last` (YYYY-MM-DD), written directly. */
+  function pastFreeze(membershipId: string, requestedById: string, first: string, last: string, status: FreezeStatus = "COMPLETED") {
+    const day = (iso: string) => ({ year: Number(iso.slice(0, 4)), month: Number(iso.slice(5, 7)), day: Number(iso.slice(8, 10)) });
+    return createFreeze(membershipId, requestedById, {
+      status,
+      startsAt: startOfZonedDay(day(first), TZ),
+      endsAt: startOfZonedDay(addDaysToDate(day(last), 1), TZ),
+    });
+  }
+
+  /** A manual membership on `plan` that started 400 days ago and runs 100 more days. */
+  async function longMembership(plan: { id: string; type: PlanType }) {
+    const member = await createUser();
+    const membership = await createOwnedMembership(member, plan, { startsAt: at(-400 * DAY), currentPeriodEnd: at(100 * DAY) });
+    return { member, membershipId: membership.id };
+  }
+
+  it("accepts exactly 30 days on a 3-month plan, and refuses 31 in total (10 approved + 21) with the days left", async () => {
+    const whole = await manualMembership();
+    const full = await request(whole.member, whole.membershipId, "2026-12-10", "2027-01-08");
+    await expect(approve(whole.admin, full.freezeId)).resolves.toMatchObject({ status: "APPROVED" });
+
+    const { admin, member, membershipId } = await manualMembership();
+    const first = await request(member, membershipId, "2026-12-04", "2026-12-13");
+    await approve(admin, first.freezeId);
+    vi.setSystemTime(at(12 * DAY));
+
+    const error = await expectMembershipError(request(member, membershipId, "2026-12-20", "2027-01-09"), "FREEZE_LIMIT_REACHED");
+    expect(error.details).toEqual({ daysLeft: 20, capDays: 30 });
+    expect(await db.membershipFreeze.count({ where: { membershipId } })).toBe(1);
+
+    const second = await request(member, membershipId, "2026-12-20", "2027-01-08");
+    await expect(approve(admin, second.freezeId)).resolves.toMatchObject({ status: "APPROVED" });
+  });
+
+  it("accepts exactly 60 days on a yearly plan (30 + 30), and refuses one more day with 0 left", async () => {
+    const { admin, member, membershipId } = await manualMembership(0, await createYearlyPlan());
+    const first = await request(member, membershipId, "2026-12-04", "2027-01-02");
+    await approve(admin, first.freezeId);
+
+    vi.setSystemTime(at(32 * DAY));
+    const second = await request(member, membershipId, "2027-01-10", "2027-02-08");
+    await expect(approve(admin, second.freezeId)).resolves.toMatchObject({ status: "APPROVED" });
+
+    vi.setSystemTime(at(69 * DAY));
+    const error = await expectMembershipError(request(member, membershipId, "2027-02-15", "2027-02-15"), "FREEZE_LIMIT_REACHED");
+    expect(error.details).toEqual({ daysLeft: 0, capDays: 60 });
+  });
+
+  it("counts only the days inside the 12 months ending on the new freeze's last day", async () => {
+    const plan = await createYearlyPlan();
+    // 59 days inside the window that ends on 10 December 2026, which starts on 11 December 2025.
+    const counted = [
+      ["2026-03-01", "2026-03-30"],
+      ["2026-06-01", "2026-06-29"],
+    ] as const;
+
+    const edge = await longMembership(plan);
+    for (const [first, last] of counted) await pastFreeze(edge.membershipId, edge.member.id, first, last);
+    await pastFreeze(edge.membershipId, edge.member.id, "2025-11-11", "2025-12-10");
+    await expect(request(edge.member, edge.membershipId, "2026-12-10", "2026-12-10")).resolves.toMatchObject({ status: "REQUESTED" });
+
+    const inside = await longMembership(plan);
+    for (const [first, last] of counted) await pastFreeze(inside.membershipId, inside.member.id, first, last);
+    await pastFreeze(inside.membershipId, inside.member.id, "2025-11-12", "2025-12-11");
+    const error = await expectMembershipError(request(inside.member, inside.membershipId, "2026-12-10", "2026-12-10"), "FREEZE_LIMIT_REACHED");
+    expect(error.details).toEqual({ daysLeft: 0, capDays: 60 });
+  });
+
+  it("doesn't count cancelled, rejected, or lapsed freezes", async () => {
+    const { member, membershipId } = await longMembership(await createThreeMonthPlan());
+    await pastFreeze(membershipId, member.id, "2026-10-01", "2026-10-30", "CANCELLED");
+    await pastFreeze(membershipId, member.id, "2026-11-01", "2026-11-30", "REJECTED");
+    const lapsed = await pastFreeze(membershipId, member.id, "2026-12-01", "2026-12-03", "REQUESTED");
+
+    await expect(request(member, membershipId, "2026-12-04", "2027-01-02")).resolves.toMatchObject({ status: "REQUESTED" });
+    expect((await getFreeze(lapsed.id)).status).toBe("CANCELLED");
+  });
+
+  it("refuses freezes on monthly and 6-month plans, whose cap is 0", async () => {
+    for (const plan of [await createPlan(), await createPlan({ intervalMonths: 6 })]) {
+      const { member, membershipId } = await manualMembership(0, plan);
+      await expectMembershipError(request(member, membershipId, "2026-12-10", "2026-12-16"), "FREEZE_NOT_ON_PLAN");
+    }
+    expect(await db.membershipFreeze.count()).toBe(0);
+    expect(await auditRows("membership_freeze.requested")).toEqual([]);
+  });
+
+  it("checks the cap again at approval and changes nothing when it no longer fits", async () => {
+    const { admin, member, membershipId } = await manualMembership();
+    const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-16");
+    const { planId } = await getMembership(membershipId);
+    const unchanged = async () => {
+      expect(await getFreeze(freezeId)).toMatchObject({ status: "REQUESTED", decidedById: null, decidedAt: null });
+      expect((await getMembership(membershipId)).currentPeriodEnd).toEqual(THREE_MONTHS_LATER);
+      expect(await paymentPeriods(membershipId)).toEqual([{ periodStart: NOW, periodEnd: THREE_MONTHS_LATER }]);
+      expect(await auditRows("membership_freeze.approved")).toEqual([]);
+    };
+
+    await db.plan.update({ where: { id: planId }, data: { maxFreezeDaysPerYear: 5 } });
+    const limit = await expectMembershipError(approve(admin, freezeId), "FREEZE_LIMIT_REACHED");
+    expect(limit.details).toEqual({ daysLeft: 5, capDays: 5 });
+    await unchanged();
+
+    await db.plan.update({ where: { id: planId }, data: { maxFreezeDaysPerYear: 0 } });
+    await expectMembershipError(approve(admin, freezeId), "FREEZE_NOT_ON_PLAN");
+    await unchanged();
+
+    await db.plan.update({ where: { id: planId }, data: { maxFreezeDaysPerYear: 7 } });
+    await expect(approve(admin, freezeId)).resolves.toMatchObject({ status: "APPROVED" });
+  });
+
+  it("counts the membership's other completed freezes at approval", async () => {
+    const admin = await createUser({ role: "ADMIN" });
+    const { member, membershipId } = await longMembership(await createThreeMonthPlan());
+    const { freezeId } = await request(member, membershipId, "2026-12-10", "2026-12-14");
+    await pastFreeze(membershipId, member.id, "2026-11-01", "2026-11-26");
+
+    const error = await expectMembershipError(approve(admin, freezeId), "FREEZE_LIMIT_REACHED");
+    expect(error.details).toEqual({ daysLeft: 4, capDays: 30 });
+    expect((await getFreeze(freezeId)).status).toBe("REQUESTED");
   });
 });
 

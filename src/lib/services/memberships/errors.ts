@@ -27,6 +27,8 @@ export type MembershipErrorCode =
   | "PAYMENT_NOT_VALID"
   | "NOT_OWNER"
   | "NOT_FREEZABLE"
+  | "FREEZE_NOT_ON_PLAN"
+  | "FREEZE_LIMIT_REACHED"
   | "INVALID_FREEZE_DATES"
   | "FREEZE_ALREADY_OPEN"
   | "FREEZE_NOT_FOUND"
@@ -75,6 +77,12 @@ export type OpenBaseConflictReason = OpenBaseConflictDetails["reason"];
 export type FreezeDatesDetails = {
   reason: "END_BEFORE_START" | "TOO_SOON" | "TOO_LONG" | "AFTER_PERIOD_END";
 };
+
+/**
+ * A freeze would go over the plan's cap (`FREEZE_LIMIT_REACHED` details): `daysLeft` freeze days
+ * are still allowed in the 12 months ending on the freeze's last day, of `capDays`.
+ */
+export type FreezeLimitDetails = { daysLeft: number; capDays: number };
 
 export class MembershipError extends Error {
   readonly code: MembershipErrorCode;
