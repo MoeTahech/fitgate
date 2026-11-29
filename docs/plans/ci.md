@@ -37,7 +37,7 @@ These were approved on 2026-11-29.
 
 3. **Supply chain.** Actions pinned by full commit SHA with the tag in a comment, e.g.
    `actions/checkout@<sha> # v7.0.1`. Latest on 2026-11-29: `actions/checkout` v7.0.1,
-   `actions/setup-node` v7.1.0, `actions/cache` v6.1.0. Resolve each SHA at implementation time
+   `actions/setup-node` v7.1.0 (`actions/cache` is not used: decision 7). Resolve each SHA at implementation time
    with `git ls-remote https://github.com/<repo> "refs/tags/<tag>^{}"`; the `^{}` dereferences
    annotated tags to the commit. Service images exactly as in `compose.yaml`: `postgres:17`,
    `redis:7.4-alpine`, `hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150`,
@@ -103,18 +103,30 @@ These were approved on 2026-11-29.
    `http://localhost:${MAILPIT_UI_PORT ?? 8025}` (`tests/support/mailpit.ts`,
    `src/lib/email/send.test.ts`), and CI publishes `8025:8025` and `1025:1025`. The
    file-scanning tests use `node:path` `join`/`sep`. Postgres is published on 5432 in CI
-   (compose uses 5433 on the host only to avoid a native Postgres). Run 1 is measured before
-   anything is tuned. Cheap, safe speed-ups only (step 3):
-   - Postgres data on tmpfs: `options: --tmpfs /var/lib/postgresql/data`. A throwaway DB doesn't
-     need durable fsyncs, which helps the per-file `TRUNCATE` resets.
-   - `.next/cache` via `actions/cache` for the build:
-     `key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**') }}`,
-     `restore-keys: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-`, so a source
-     change still restores the cache from the same lockfile.
-   - Separate parallel jobs (decision 4) and cancelling superseded PR runs (decision 1).
+   (compose uses 5433 on the host only to avoid a native Postgres). Speed-ups were planned,
+   then dropped after measuring the baseline run (see "Baseline and decision on speed-ups").
+   What stays: separate parallel jobs (decision 4) and cancelling superseded PR runs
+   (decision 1).
+
+   **Baseline and decision on speed-ups (measured 2026-11-29, run on `a1b78af`).**
+
+   | Job | Total | Of which |
+   | --- | --- | --- |
+   | `check` | 55 s | build 17 s |
+   | `test` | 2 min 9 s | Vitest 71 s, migrations + drift check + seed 5 s |
+
+   The jobs run in parallel, so a PR waits for `test`: about 2 min 10 s. That is fast enough, so
+   both planned speed-ups are skipped:
+   - Postgres data on tmpfs (`options: --tmpfs /var/lib/postgresql/data`). It could only trim
+     part of the 71 s of Vitest, and it adds a service option to maintain.
+   - `.next/cache` via `actions/cache`. The build is 17 s of the 55 s `check` job, which is not
+     the slow job, so a cache could not shorten the wait. It would also add a cache key to keep
+     right and one more action to pin.
+
+   Revisit if `test` grows past about 5 minutes.
 
    Out of scope (changes tests or config): `pool`/isolation changes, sharding (one shared DB),
-   test-file merging. The step 3 summary notes each with the measured numbers, as a follow-up.
+   test-file merging. See Follow-ups.
 
 8. **Playwright MCP.** A project-scoped `.mcp.json`:
    `{ "mcpServers": { "playwright": { "command": "npx", "args": ["-y", "@playwright/mcp@<version>"] } } }`,
@@ -149,10 +161,12 @@ Claude never pushes. Steps 1-3 end with "ready to push", and the owner pushes.
    `ci: run migrations, drift check and tests against service containers`.
    **Owner action:** push; the draft PR reruns CI. Then record the duration of each phase from
    that run (`npm ci`, migrations, Vitest's duration breakdown) as the baseline.
-3. **Speed-ups + gate job.** Add tmpfs Postgres, `.next/cache` and the `ci-passed` job. Commit:
-   `ci: speed up test job and add required status check job`.
-   **Owner action:** push; then compare timings with the step 2 baseline and drop whatever
-   doesn't measurably help (in a follow-up commit, not by amending).
+3. **Gate job** (changed after measuring: the speed-ups are skipped, see decision 7). Add the
+   `ci-passed` job (`name: "CI passed"`, `needs: [check, test]`, `if: always()`, 5 min timeout,
+   fails unless both results are `success`). Record the baseline timings and the decision to skip
+   tmpfs Postgres and the `.next/cache` cache in this plan. Commit:
+   `ci: add required status check job`.
+   **Owner action:** push; the draft PR reruns CI and shows `CI passed`.
 4. **Playwright MCP.** Check the current version with `npm view @playwright/mcp version`, then
    add `.mcp.json` as in decision 8, pinned to it. Check that `claude mcp list` (or `/mcp`)
    shows it connected on Windows. If it fails, stop and ask about the devDependency fallback.
@@ -202,5 +216,6 @@ Claude never pushes. Steps 1-3 end with "ready to push", and the owner pushes.
 
 - Dependabot for GitHub Actions (`.github/dependabot.yml`, `package-ecosystem: github-actions`)
   to keep the SHA pins current.
-- Test-speed changes that touch config or tests (Vitest pool/isolation, sharding with one
-  database per shard), if the measured numbers justify them.
+- Test-speed changes, only if `test` grows past about 5 minutes: tmpfs Postgres and a
+  `.next/cache` cache (both skipped, decision 7), then changes that touch config or tests
+  (Vitest pool/isolation, sharding with one database per shard).

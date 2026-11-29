@@ -158,3 +158,22 @@ jobs:
 
       - name: Test
         run: npm test
+
+  ci-passed:
+    name: CI passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [check, test]
+    if: always()
+    steps:
+      - name: Require every job to succeed
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "check: ${CHECK_RESULT}"
+          echo "test: ${TEST_RESULT}"
+          if [ "${CHECK_RESULT}" != "success" ] || [ "${TEST_RESULT}" != "success" ]; then
+            echo "Not every required job succeeded" >&2
+            exit 1
+          fi
