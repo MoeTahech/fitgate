@@ -313,6 +313,7 @@ model GymSettings {
   name      String
   timeZone  String   @map("time_zone")
   capacity  Int
+  tagline   String?
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("gym_settings")
