@@ -81,7 +81,8 @@ ends under Membership usage limits).
     reveals whether the email already holds a base seat; that is only checked at
     acceptance and shown to the accepter.
   - The invite page prefills the invited email on sign-in and sign-up via the URL
-    (`email=` query param). Accepted for now; revisit at deployment for log exposure.
+    (`email=` query param). Accepted for now; going live step 3 (Deployment trade-offs)
+    takes the invited email out of invite URLs because of log exposure.
   - The owner or an admin can remove the partner, and the partner can leave; either
     frees the seat. A new partner can join only after a cooldown (see Partner cooldown
     under Membership usage limits). Ending the membership ends all its seats and revokes
@@ -489,28 +490,50 @@ indexes live as raw SQL in the migrations.
 - Responsive UI (members use phones; check-in screen used on a tablet).
 
 ## Milestones
-1. Foundation: auth, roles, database schema, plans, deployment pipeline.
-2. Billing, in two parts:
-   - **2a — Memberships and manual payments** (current milestone; plan in
-     `docs/plans/memberships.md`), in this order:
-     1. Backend PR: schema, membership services (manual payments, corrections,
-        freezes, free trials, couples invites), tests. Done (PR #4).
-     2. **UI foundation:** design tokens, shared components, layout (plan in
-        `docs/plans/ui-foundation.md`). Done.
-     3. Pages PR: member membership page, admin members, memberships, and
-        payments pages (plan in `docs/plans/memberships-ui.md`). Done.
-     4. **Membership usage limits** (plan in `docs/plans/membership-usage-limits.md`):
-        partner cooldown, per-plan freeze cap (freezes only on plans that allow them), a
-        freeze reason category, a change plan hint, and end-of-day period ends (see
-        Membership usage limits). Done.
-   - **2b — Stripe:** Checkout, subscriptions (incl. multi-month plans and promo
-     codes), webhooks, Stripe-driven membership status, Stripe purchase of
-     couples plans, Stripe membership freezes (pause in Stripe).
-3. Check-in: QR tokens, scan screen, occupancy.
-4. Classes: templates, sessions, booking, waitlist, credits, tests.
-5. Trainer view, admin dashboard, CI, README, demo data.
-6. Brand and polish, before the public launch: name, logo, landing page,
-   responsive and accessibility pass.
+The order below goes live before online payments: payments are recorded at the desk
+until Stripe arrives (2b).
+
+1. **Foundation:** auth, roles, database schema, plans. Done. (The deployment
+   pipeline moved to Going live.)
+2. **2a — Memberships and manual payments.** Done (PRs #4-#8). Plan in
+   `docs/plans/memberships.md`, in this order:
+   1. Backend PR: schema, membership services (manual payments, corrections,
+      freezes, free trials, couples invites), tests. Done (PR #4).
+   2. **UI foundation:** design tokens, shared components, layout (plan in
+      `docs/plans/ui-foundation.md`). Done.
+   3. Pages PR: member membership page, admin members, memberships, and
+      payments pages (plan in `docs/plans/memberships-ui.md`). Done.
+   4. **Membership usage limits** (plan in `docs/plans/membership-usage-limits.md`):
+      partner cooldown, per-plan freeze cap (freezes only on plans that allow them), a
+      freeze reason category, a change plan hint, and end-of-day period ends (see
+      Membership usage limits). Done.
+
+### Going live (before online payments) — current milestone
+In this order:
+1. **CI** on GitHub Actions: type check, lint, tests with Postgres and Redis, build,
+   and the migration drift check. Moved up from the old milestone 5.
+2. **App name** in one `APP_NAME` constant, also used as the email sender name.
+3. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
+   IP from Vercel instead of the first `x-forwarded-for` value, and recheck `npm audit`.
+4. **Staging deploy** on `*.vercel.app` (Vercel + Neon + Upstash + a test email sender).
+5. **Responsive and accessibility pass**, tested on real phones against staging. Moved up
+   from the old milestone 6.
+6. **Notifications (email v1):** freeze approved or rejected; partner removed or left (tell
+   the removed partner, and tell the owner when a partner leaves); membership ends in 3
+   days; payment recorded (receipt). Reminders run as a scheduled job (Vercel Cron);
+   access never depends on it. In-app notifications and class reminders come later with
+   Classes. Stripe sends its own payment emails.
+7. **Brand and polish** (name, domain, logo, landing page) once the name is chosen, then
+   the **production deployment** on the real domain.
+
+### Remaining milestones
+In this order:
+1. **2b — Stripe:** Checkout, subscriptions (incl. multi-month plans and promo
+   codes), webhooks, Stripe-driven membership status, Stripe purchase of
+   couples plans, Stripe membership freezes (pause in Stripe).
+2. **3 — Check-in:** QR tokens, scan screen, occupancy.
+3. **4 — Classes:** templates, sessions, booking, waitlist, credits, tests.
+4. **5 — Trainer view, admin dashboard, README, demo data.**
 
 ## Out of scope for v1
 Multiple gyms, mobile native app, personal training slots, workout logs,
