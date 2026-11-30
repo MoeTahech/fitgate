@@ -19,8 +19,11 @@ It adds no npm dependencies. It needs no migration.
 These were approved on 2026-11-29.
 
 1. **Triggers.** `pull_request` (branches: `main`) and `push` (branches: `main`).
-   `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`,
-   so pushes to `main` always finish and superseded PR runs are cancelled. Top-level
+   `concurrency: { group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}, cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`.
+   Each push to `main` gets its own group (its commit SHA), so every push run finishes: in a
+   shared group Actions keeps only one pending run and cancels the one already waiting, even
+   with `cancel-in-progress: false`. PR runs share the PR's ref, so a new push to a PR cancels
+   the superseded run. Top-level
    `permissions: contents: read`; no job widens it. Every job runs on `ubuntu-24.04`, pinned
    rather than `ubuntu-latest`, so an image switch can't change CI silently. `timeout-minutes`:
    10 for `check`, 20 for `test`, 5 for the gate job. Because the workflow runs only on PRs to
@@ -176,18 +179,9 @@ Claude never pushes. Steps 1-3 end with "ready to push", and the owner pushes.
      Node version source (`engines`). `.mcp.json`/Playwright MCP under Stack or Commands.
      Testing: CI's service ports and env and the throwaway values. Git: allow the `ci/...`
      branch prefix.
-   - The PowerShell reproduction:
-     ```powershell
-     docker compose up -d
-     npx next typegen; npx tsc --noEmit; npm run lint; npm run build
-     $env:DIRECT_URL = "postgresql://fitgate:<password>@localhost:5433/fitgate_scratch"
-     npx prisma migrate deploy
-     npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
-     Remove-Item Env:DIRECT_URL
-     npm test
-     ```
-     Before documenting this, check that `process.loadEnvFile` doesn't override variables that
-     are already set. Dropping `fitgate_scratch` afterwards is listed as a separate, explicitly
+   - The PowerShell reproduction: the CI entry under Commands in `CLAUDE.md` is the one
+     maintained copy (it points both URLs at `fitgate_scratch`, seeds it, and stops at the
+     first failure). Dropping `fitgate_scratch` is listed there as a separate, explicitly
      destructive command.
    - `.claude/skills/migration/SKILL.md` §9: CI repeats the empty-DB `migrate deploy` and the
      drift check on every PR, with the scratch-DB commands above for checking before pushing.

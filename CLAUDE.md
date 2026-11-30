@@ -75,23 +75,34 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   build; no services) and `test` (Postgres 17, Redis + SRH, Mailpit service containers; then
   `prisma migrate deploy` on an empty scratch database, the drift check with `--exit-code`, the
   seed, and `npm test`) run in parallel; `ci-passed` ("CI passed") fails unless both succeed and
-  is the one required status check in branch protection. Reproduce it locally in PowerShell
-  (the scratch database is `fitgate_scratch` on the compose Postgres; take the user and
-  password from `.env` without printing it; `loadEnvFile` and `--env-file` never override
-  variables already set, so these win over `.env`):
+  is the one required status check in branch protection. Reproduce it locally in PowerShell.
+  The scratch database is `fitgate_scratch` on the compose Postgres: `<port>` is `POSTGRES_PORT`
+  from `.env` (default 5433); take it, the user and the password from `.env` without printing
+  them. `loadEnvFile` and `--env-file` never override variables already set, so these win over
+  `.env`. `npm run build` runs with `NODE_ENV=production`, so `.env` must pass the production env
+  rules: `EMAIL_TRANSPORT=smtp` (`console` is refused). The migration checks match CI's empty
+  database only on a fresh `fitgate_scratch` (`migrate deploy` creates it): on one kept from an
+  earlier run it applies only new migrations and the seed changes nothing, so drop it first (the
+  separate command below). Each step runs only if the previous one exited 0 (PowerShell 5.1 has
+  no `&&`), so the last output shows the failure:
   ```powershell
   docker compose up -d
-  npx next typegen; npx tsc --noEmit; npm run lint; npm run build
-  $env:DATABASE_URL = "postgresql://<user>:<password>@localhost:5433/fitgate_scratch"
+  if ($LASTEXITCODE -eq 0) { npx next typegen }
+  if ($LASTEXITCODE -eq 0) { npx tsc --noEmit }
+  if ($LASTEXITCODE -eq 0) { npm run lint }
+  if ($LASTEXITCODE -eq 0) { npm run build }
+  $env:DATABASE_URL = "postgresql://<user>:<password>@localhost:<port>/fitgate_scratch"
   $env:DIRECT_URL = $env:DATABASE_URL
-  npx prisma migrate deploy
-  npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
-  npm run db:seed
+  if ($LASTEXITCODE -eq 0) { npx prisma migrate deploy }
+  if ($LASTEXITCODE -eq 0) { npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code }
+  if ($LASTEXITCODE -eq 0) { npm run db:seed }
   Remove-Item Env:DATABASE_URL, Env:DIRECT_URL
-  npm test
+  if ($LASTEXITCODE -eq 0) { npm test }
+  if ($LASTEXITCODE -ne 0) { Write-Error "Stopped: exit code $LASTEXITCODE" }
   ```
-  Dropping the scratch database afterwards is destructive and separate:
-  `docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE fitgate_scratch"`.
+  Dropping the scratch database (before a run, for a fresh one, or afterwards) is destructive
+  and separate:
+  `docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE IF EXISTS fitgate_scratch"`.
 
 ## Testing
 - Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`;
