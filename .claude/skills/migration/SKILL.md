@@ -168,5 +168,32 @@ npm test
    tests together on the feature branch (conventional message, e.g.
    `feat: add memberships migration`).
 
+CI repeats steps 5 and 7 on every PR: `prisma migrate deploy` on an empty scratch
+database (so the whole chain, raw SQL included, must apply from nothing), then the drift
+check with `--exit-code` (a non-empty diff fails the job), then the seed. To check that
+before pushing, point both URLs at a scratch database (an env var already set wins over
+`.env`) and clear them afterwards. `<port>` is `POSTGRES_PORT` from `.env` (default 5433);
+take it, the user and the password from `.env` without printing them. Each step runs only if
+the previous one exited 0 (PowerShell 5.1 has no `&&`):
+
+```powershell
+$env:DATABASE_URL = "postgresql://<user>:<password>@localhost:<port>/fitgate_scratch"
+$env:DIRECT_URL = $env:DATABASE_URL
+npx prisma migrate deploy
+if ($LASTEXITCODE -eq 0) { npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code }
+if ($LASTEXITCODE -eq 0) { npm run db:seed }
+Remove-Item Env:DATABASE_URL, Env:DIRECT_URL
+if ($LASTEXITCODE -ne 0) { Write-Error "Stopped: exit code $LASTEXITCODE" }
+```
+
+This matches CI's empty database only on a fresh `fitgate_scratch` (`migrate deploy` creates
+it). On one kept from an earlier run it applies only new migrations and the seed changes
+nothing, so an edited unapplied migration or one that needs existing data passes locally and
+fails in CI. Drop it first for a real check. Dropping is destructive; ask first:
+
+```powershell
+docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE IF EXISTS fitgate_scratch"
+```
+
 Production (Neon, PG 17) applies migrations with `npm run db:deploy`, which uses
 `DIRECT_URL`.

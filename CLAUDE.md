@@ -17,6 +17,11 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `Get-Content`/`Set-Content` round-trips corrupt non-ASCII text (e.g. `…`).
   Edit files with editor tools, not PowerShell read/write.
 - Edit files only with the Edit/Write tools, never with Python or shell one-liners.
+- Line endings: `.gitattributes` (`* text=auto eol=lf`) keeps LF in the repository and in
+  checkouts on every OS, so Windows shows no LF/CRLF warnings. Don't set per-file `eol`
+  overrides.
+- Node: `engines.node` in `package.json` (`24.x`) is the one source of truth. CI's
+  `actions/setup-node` and Vercel both read it; there is no `.nvmrc`.
 
 ## Stack
 - Next.js (App Router, `src/` dir) + TypeScript strict + Tailwind v4
@@ -37,6 +42,10 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `cn` from `@/lib/utils` (re-exports the `cn` package; never import `cn` directly). The
   shadcn CLI only via `npx shadcn@4.23.0`, not installed; the state variants its
   `tailwind.css` would add are copied into `globals.css`.
+- Playwright MCP server for driving the app in a browser: project-scoped in `.mcp.json`,
+  `npx -y @playwright/mcp@<exact version>` (not an npm dependency; bump the pin by hand).
+  A new or changed project MCP server needs a one-time approval in `/mcp` after a window
+  reload before its tools connect. It uses the installed Chrome. No Playwright Test, no E2E yet.
 - Planned, not installed yet: Stripe (test mode only).
 
 ## Commands
@@ -61,6 +70,39 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - `npm run auth:create-admin` create the first admin (only while none exists);
   prompts, or reads `ADMIN_NAME`/`ADMIN_EMAIL`/`ADMIN_PASSWORD`. Scripts that
   import server code run with `tsx --conditions=react-server --env-file-if-exists=.env`.
+- CI (`.github/workflows/ci.yml`, plan in `docs/plans/ci.md`) runs on every PR to `main` and
+  on pushes to `main`, with no secrets. Jobs `check` (`npm ci`, `next typegen`, type check, lint,
+  build; no services) and `test` (Postgres 17, Redis + SRH, Mailpit service containers; then
+  `prisma migrate deploy` on an empty scratch database, the drift check with `--exit-code`, the
+  seed, and `npm test`) run in parallel; `ci-passed` ("CI passed") fails unless both succeed and
+  is the one required status check in branch protection. Reproduce it locally in PowerShell.
+  The scratch database is `fitgate_scratch` on the compose Postgres: `<port>` is `POSTGRES_PORT`
+  from `.env` (default 5433); take it, the user and the password from `.env` without printing
+  them. `loadEnvFile` and `--env-file` never override variables already set, so these win over
+  `.env`. `npm run build` runs with `NODE_ENV=production`, so `.env` must pass the production env
+  rules: `EMAIL_TRANSPORT=smtp` (`console` is refused). The migration checks match CI's empty
+  database only on a fresh `fitgate_scratch` (`migrate deploy` creates it): on one kept from an
+  earlier run it applies only new migrations and the seed changes nothing, so drop it first (the
+  separate command below). Each step runs only if the previous one exited 0 (PowerShell 5.1 has
+  no `&&`), so the last output shows the failure:
+  ```powershell
+  docker compose up -d
+  if ($LASTEXITCODE -eq 0) { npx next typegen }
+  if ($LASTEXITCODE -eq 0) { npx tsc --noEmit }
+  if ($LASTEXITCODE -eq 0) { npm run lint }
+  if ($LASTEXITCODE -eq 0) { npm run build }
+  $env:DATABASE_URL = "postgresql://<user>:<password>@localhost:<port>/fitgate_scratch"
+  $env:DIRECT_URL = $env:DATABASE_URL
+  if ($LASTEXITCODE -eq 0) { npx prisma migrate deploy }
+  if ($LASTEXITCODE -eq 0) { npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code }
+  if ($LASTEXITCODE -eq 0) { npm run db:seed }
+  Remove-Item Env:DATABASE_URL, Env:DIRECT_URL
+  if ($LASTEXITCODE -eq 0) { npm test }
+  if ($LASTEXITCODE -ne 0) { Write-Error "Stopped: exit code $LASTEXITCODE" }
+  ```
+  Dropping the scratch database (before a run, for a fresh one, or afterwards) is destructive
+  and separate:
+  `docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE IF EXISTS fitgate_scratch"`.
 
 ## Testing
 - Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`;
@@ -83,6 +125,11 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `createThreeMonthPlan` (30 freeze days) and `createYearlyPlan` (60); `createPlan` defaults to
   `maxFreezeDaysPerYear: 0`, so freeze tests use one of those; `createFreeze` takes a `category`,
   default `OTHER`; `createOwnedMembership`); `expectMembershipError` in `tests/support/membership-errors.ts`.
+- CI runs the same suite with fixed throwaway env values (workflow-level `env:` in `ci.yml`,
+  none of them secrets) and service containers published on `localhost`: Postgres 5432 (compose
+  uses 5433 on the host only), SRH 8079, Mailpit SMTP 1025 / UI 8025. Tests must not assume
+  5433, and the Mailpit helpers honour `MAILPIT_UI_PORT`. Service `env:` values in the workflow
+  are literal copies of the workflow `env:`; keep them in step.
 - Time-dependent tests fake only `Date`: `vi.useFakeTimers({ toFake: ["Date"] })` +
   `vi.setSystemTime(...)`, restored with `vi.useRealTimers()` in `afterEach`.
 - Code that calls `requireUser`/`requireRole` is tested by mocking `@/lib/auth/session` with the
@@ -310,7 +357,7 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Changes to booking, billing, or access logic need tests.
 
 ## Git
-- Never work on `main`; one branch per feature (`feat/...`, `fix/...`).
+- Never work on `main`; one branch per feature (`feat/...`, `fix/...`, `ci/...`).
 - Conventional commit messages (`feat:`, `fix:`, `chore:`), small commits.
 - Never push, force-push, or delete branches without asking me.
 
