@@ -1,6 +1,6 @@
 ---
 name: migration
-description: Change the FitGate database schema. Covers editing prisma/schema.prisma, creating the migration with --create-only, appending raw SQL (CHECK constraints, partial unique indexes, triggers), applying it, the drift check, prisma generate, the test database, and constraint tests in tests/db/. Use for any change to tables, columns, enums, indexes, or constraints.
+description: Change the RackLane database schema. Covers editing prisma/schema.prisma, creating the migration with --create-only, appending raw SQL (CHECK constraints, partial unique indexes, triggers), applying it, the drift check, prisma generate, the test database, and constraint tests in tests/db/. Use for any change to tables, columns, enums, indexes, or constraints.
 ---
 
 # Migration

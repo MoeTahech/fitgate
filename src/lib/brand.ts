@@ -1,1 +1,1 @@
-export const APP_NAME = "FitGate";
+export const APP_NAME = "RackLane";

@@ -1,4 +1,6 @@
-# FitGate
+# RackLane
+
+The product name lives in `APP_NAME`; the repository, the npm package name and the lowercase `fitgate` internal ids (cookie prefix, keyedHash prefix, lock keys, DB names) keep the old name on purpose.
 
 Gym management web app: memberships + billing, QR check-in with live occupancy,
 class booking with waitlists. Goal: production-quality, deployed, portfolio piece.

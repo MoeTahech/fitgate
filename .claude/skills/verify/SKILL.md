@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Run the FitGate verification gate (type check, lint, tests) before saying a task is done or committing. Stops at the first failure.
+description: Run the RackLane verification gate (type check, lint, tests) before saying a task is done or committing. Stops at the first failure.
 ---
 
 # Verify
