@@ -1,4 +1,4 @@
-# FitGate — Product Spec
+# RackLane — Product Spec
 
 Gym management web app for a single gym (multi-gym is out of scope for v1).
 Members get open gym access and/or class access depending on their plan.
