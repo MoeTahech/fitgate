@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { getCurrentUser } from "@/lib/auth/session";
+import { APP_NAME } from "@/lib/brand";
 import { accountNavItem, ADMIN_NAV, MAIN_NAV, navItemsFor, navLinkVariants } from "./nav";
 import { NavLinks } from "./nav-links";
 import { NavLinksFallback } from "./nav-links-fallback";
@@ -47,7 +48,7 @@ export function SiteHeader() {
     <header className="border-b border-header-border bg-header text-header-foreground">
       <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4">
         <Link href="/" className="rounded-md text-lg font-bold tracking-tight">
-          Fit<span className="text-header-active">Gate</span>
+          {APP_NAME}
         </Link>
         <Suspense fallback={<div className="h-9 w-24" aria-hidden />}>
           <UserNav />

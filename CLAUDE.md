@@ -150,6 +150,11 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Tailwind v4 runs through a Turbopack rule; imported via `@import "tailwindcss"`
   in `src/app/globals.css`.
 - Path alias: `@/*` -> `src/*`.
+- The app name lives only in `APP_NAME` (`src/lib/brand.ts`, client-safe), guarded by
+  `tests/ui/app-name.test.ts`, which fails when APP_NAME's current value appears (case-sensitive) in
+  any `.ts`/`.tsx` under `src/` or `tests/` outside `brand.ts` and `src/generated`, so a rename is
+  a one-line edit in `brand.ts`. Lowercase `fitgate` internal identifiers (cookie prefix, keyedHash
+  prefix, lock keys, DB names) are not the brand and must not follow a rename.
 - Business logic goes in `src/lib/services/`; route handlers stay thin.
 - Audit rows: `audit(tx, entry)` from `src/lib/services/audit.ts`, always with the
   transaction of the change.

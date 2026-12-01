@@ -9,6 +9,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { authPageHref } from "@/lib/auth/redirect";
 import { getSessionUser } from "@/lib/auth/session";
+import { APP_NAME } from "@/lib/brand";
 import { findMembershipInviteByToken } from "@/lib/services/memberships/invites";
 import { AcceptInviteForm } from "./accept-form";
 
@@ -32,7 +33,7 @@ async function InviteView({ params }: { params: PageProps<"/invite/membership/[t
     return (
       <CenteredCard title={copy.title} description={copy.body}>
         <TextLink href="/" className="text-sm">
-          Back to FitGate
+          Back to {APP_NAME}
         </TextLink>
       </CenteredCard>
     );

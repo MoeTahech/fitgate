@@ -20,8 +20,8 @@ afterEach(() => {
 describe("createEmailSender", () => {
   it("sends with the configured from address", async () => {
     const send = vi.fn<EmailTransport["send"]>().mockResolvedValue();
-    await createEmailSender({ send }, "FitGate <no-reply@fitgate.local>")(message);
-    expect(send).toHaveBeenCalledWith({ ...message, from: "FitGate <no-reply@fitgate.local>" });
+    await createEmailSender({ send }, "Example Gym <no-reply@fitgate.local>")(message);
+    expect(send).toHaveBeenCalledWith({ ...message, from: "Example Gym <no-reply@fitgate.local>" });
   });
 
   it("throws a generic error and never logs the address or link", async () => {

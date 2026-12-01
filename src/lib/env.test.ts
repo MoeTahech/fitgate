@@ -14,7 +14,7 @@ const valid = {
   EMAIL_TRANSPORT: "smtp",
   SMTP_HOST: "localhost",
   SMTP_PORT: "1025",
-  EMAIL_FROM: "FitGate <no-reply@fitgate.local>",
+  EMAIL_FROM: "Example Gym <no-reply@fitgate.local>",
 };
 
 function omit(source: Record<string, string>, ...keys: string[]) {

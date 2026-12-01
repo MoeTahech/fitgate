@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { APP_NAME } from "@/lib/brand";
 import {
   alreadyRegisteredEmail,
   membershipInviteEmail,
@@ -44,8 +45,8 @@ describe("email templates", () => {
       expiresAt: new Date("2026-12-09T08:00:00Z"),
       timeZone: "Asia/Beirut",
     });
-    expect(email.subject).toBe("You're invited to share a FitGate membership");
-    expect(email.text).toContain("<b>Sam</b> invited you to share their Couples Premium membership at FitGate.");
+    expect(email.subject).toBe(`You're invited to share a ${APP_NAME} membership`);
+    expect(email.text).toContain(`<b>Sam</b> invited you to share their Couples Premium membership at ${APP_NAME}.`);
     expect(email.text).toContain("9 December 2026 at 10:00");
     expect(email.text).toContain(url);
     expect(email.html).not.toContain("<b>Sam</b>");
