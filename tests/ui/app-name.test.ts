@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APP_NAME } from "@/lib/brand";
 
@@ -19,7 +19,7 @@ function scannedFiles(): string[] {
     readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
       .map((file) => join(dir, file))
-      .filter((file) => !file.startsWith(GENERATED) && !ALLOWED.has(file)),
+      .filter((file) => !file.startsWith(GENERATED + sep) && !ALLOWED.has(file)),
   );
 }
 

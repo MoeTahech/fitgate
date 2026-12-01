@@ -2,10 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APP_NAME } from "@/lib/brand";
 import { env } from "@/lib/env";
+import { deleteMessages, waitForSubject } from "../../../tests/support/mailpit";
 import { createEmailSender, EmailDeliveryError, sendEmail, type EmailTransport } from "./send";
 import { smtpTransport } from "./transports";
-
-const MAILPIT_API = `http://localhost:${process.env.MAILPIT_UI_PORT ?? "8025"}/api/v1`;
 
 const message = {
   to: "member@example.test",
@@ -13,22 +12,6 @@ const message = {
   text: "Open https://example.test/reset?token=secret-token",
   html: "<p>Open</p>",
 };
-
-type MailpitMessage = { ID: string; From: { Name: string; Address: string }; To: { Address: string }[] };
-
-async function findBySubject(subject: string): Promise<MailpitMessage[]> {
-  const query = encodeURIComponent(`subject:"${subject}"`);
-  const found = (await (await fetch(`${MAILPIT_API}/search?query=${query}`)).json()) as { messages: MailpitMessage[] };
-  return found.messages;
-}
-
-async function deleteMessages(messages: MailpitMessage[]) {
-  await fetch(`${MAILPIT_API}/messages`, {
-    method: "DELETE",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ IDs: messages.map(({ ID }) => ID) }),
-  });
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -67,21 +50,22 @@ describe("createEmailSender", () => {
 describe("smtpTransport", () => {
   it("delivers to the development SMTP server", async () => {
     if (env.EMAIL_TRANSPORT !== "smtp") throw new Error("EMAIL_TRANSPORT must be smtp for this test");
-    const subject = `smtp-test ${randomUUID()}`;
+    const id = randomUUID();
+    const to = `smtp-${id}@example.test`;
+    const subject = `smtp-test ${id}`;
     const sender = createEmailSender(smtpTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT }), {
       name: "Example Gym",
       address: "no-reply@example.test",
     });
 
-    await sender({ ...message, subject });
-
-    const found = await findBySubject(subject);
     try {
+      await sender({ ...message, to, subject });
+      const found = await waitForSubject(subject);
       expect(found).toHaveLength(1);
-      expect(found[0].To[0].Address).toBe(message.to);
+      expect(found[0].To[0].Address).toBe(to);
       expect(found[0].From).toEqual({ Name: "Example Gym", Address: "no-reply@example.test" });
     } finally {
-      await deleteMessages(found);
+      await deleteMessages(to);
     }
   });
 });
@@ -89,16 +73,17 @@ describe("smtpTransport", () => {
 describe("sendEmail", () => {
   it("sends from the app name and the configured address", async () => {
     if (env.EMAIL_TRANSPORT !== "smtp") throw new Error("EMAIL_TRANSPORT must be smtp for this test");
-    const subject = `sender-test ${randomUUID()}`;
+    const id = randomUUID();
+    const to = `sender-${id}@example.test`;
+    const subject = `sender-test ${id}`;
 
-    await sendEmail({ ...message, subject });
-
-    const found = await findBySubject(subject);
     try {
+      await sendEmail({ ...message, to, subject });
+      const found = await waitForSubject(subject);
       expect(found).toHaveLength(1);
       expect(found[0].From).toEqual({ Name: APP_NAME, Address: env.EMAIL_FROM_ADDRESS });
     } finally {
-      await deleteMessages(found);
+      await deleteMessages(to);
     }
   });
 });

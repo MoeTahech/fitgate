@@ -156,7 +156,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `tests/ui/app-name.test.ts`, which fails when APP_NAME's current value appears (case-sensitive) in
   any `.ts`/`.tsx` under `src/` or `tests/` outside `brand.ts` and `src/generated`, so a rename is
   a one-line edit in `brand.ts`. Lowercase `fitgate` internal identifiers (cookie prefix, keyedHash
-  prefix, lock keys, DB names) are not the brand and must not follow a rename.
+  prefix, lock keys, DB names) are not the brand and must not follow a rename. The guard scans only
+  `.ts`/`.tsx` under `src/` and `tests/`, and `GymSettings.name` (seeded in `prisma/seed.ts`) is
+  the gym's name, not the product name, so it does not follow a rename.
 - Business logic goes in `src/lib/services/`; route handlers stay thin.
 - Audit rows: `audit(tx, entry)` from `src/lib/services/audit.ts`, always with the
   transaction of the change.
