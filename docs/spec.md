@@ -80,9 +80,8 @@ ends under Membership usage limits).
   - The accepter's verified email must match the invite. Sending an invite never
     reveals whether the email already holds a base seat; that is only checked at
     acceptance and shown to the accepter.
-  - The invite page prefills the invited email on sign-in and sign-up via the URL
-    (`email=` query param). Accepted for now; going live step 4 (Deployment trade-offs)
-    takes the invited email out of invite URLs because of log exposure.
+  - The invite page shows the invited email; its sign-in and sign-up links carry only
+    `next`, never the email.
   - The owner or an admin can remove the partner, and the partner can leave; either
     frees the seat. A new partner can join only after a cooldown (see Partner cooldown
     under Membership usage limits). Ending the membership ends all its seats and revokes
@@ -523,6 +522,9 @@ In this order:
    deployment.
 4. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
    IP from Vercel instead of the first `x-forwarded-for` value, and recheck `npm audit`.
+   Done (plan in `docs/plans/deploy-tradeoffs.md`). Audit on 2026-12-01: 4 advisories, none in
+   the production runtime; `cross-spawn` is fixed by lockfile in `chore/audit-fix`, `effect`
+   waits for a Prisma release.
 5. **Staging deploy** on `*.vercel.app`, like PR previews (Vercel + Neon + Upstash + an
    email provider). The email provider stays in test mode (sends only to the account owner)
    until the domain is bought. Moving staging to `staging.<domain>` later is configuration

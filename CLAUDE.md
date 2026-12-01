@@ -84,7 +84,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   from `.env` (default 5433); take it, the user and the password from `.env` without printing
   them. `loadEnvFile` and `--env-file` never override variables already set, so these win over
   `.env`. `npm run build` runs with `NODE_ENV=production`, so `.env` must pass the production env
-  rules: `EMAIL_TRANSPORT=smtp` (`console` is refused). The migration checks match CI's empty
+  rules: `EMAIL_TRANSPORT=smtp` (`console` is refused) and `CLIENT_IP_HEADER=x-forwarded-for`
+  (required in production off Vercel). The migration checks match CI's empty
   database only on a fresh `fitgate_scratch` (`migrate deploy` creates it): on one kept from an
   earlier run it applies only new migrations and the seed changes nothing, so drop it first (the
   separate command below). Each step runs only if the previous one exited 0 (PowerShell 5.1 has
@@ -124,8 +125,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - `server-only` is aliased to its empty module so server code can be imported.
 - Integration tests hit real local services: Redis through SRH (use a unique key
   prefix) and Mailpit (`tests/support/mailpit.ts`). Requests to Better Auth go
-  through the route handler with a random `x-forwarded-for` so per-IP limits
-  don't collide across runs. Factories in `tests/support/factories.ts` (plan presets, e.g.
+  through the route handler with a random `x-forwarded-for` (the header outside Vercel) so per-IP
+  limits don't collide across runs. Factories in `tests/support/factories.ts` (plan presets, e.g.
   `createThreeMonthPlan` (30 freeze days) and `createYearlyPlan` (60); `createPlan` defaults to
   `maxFreezeDaysPerYear: 0`, so freeze tests use one of those; `createFreeze` takes a `category`,
   default `OTHER`; `createOwnedMembership`); `expectMembershipError` in `tests/support/membership-errors.ts`.
@@ -242,7 +243,13 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `centsToAmountInput`. Forms take currency units.
 - `getRequestIp()` (`src/lib/request-ip.ts`): raw client IP, only for `startTrialAction`'s
   rate-limit identifier (hashed by the limiter). Never store, audit or log it; use
-  `getRequestIpHash()`.
+  `getRequestIpHash()`. It reads `CLIENT_IP_HEADER` through `clientIpFromHeaders` in
+  `src/lib/client-ip.ts` (a separate file so the `@/lib/request-ip` mocks stay valid): a header
+  holding exactly one valid address, else null (multiple values, ports, zone ids). Better Auth reads
+  the same header (`advanced.ipAddress.ipAddressHeaders`) and agrees on whether there is an IP.
+  `env.ts` chooses the header: `VERCEL=1` forces `x-vercel-forwarded-for` and refuses
+  `x-forwarded-for`; otherwise production requires `CLIENT_IP_HEADER` (no default, so a client
+  header is never trusted silently); development and test default to `x-forwarded-for`.
 - Database: schema in `prisma/schema.prisma`, config in `prisma.config.ts`
   (loads `.env` itself; migrations use `DIRECT_URL`, falling back to `DATABASE_URL`).
   Import the client only via `db` from `src/lib/db.ts`. Generated client lives in
