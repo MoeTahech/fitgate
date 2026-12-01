@@ -36,27 +36,30 @@ const emailTransportSchema = z.discriminatedUnion("EMAIL_TRANSPORT", [
   z.object({ EMAIL_TRANSPORT: z.literal("console") }),
 ]);
 
-const onVercel = (env: { VERCEL?: string }) => env.VERCEL === "1";
+type ClientIpEnv = { NODE_ENV: string; CLIENT_IP_HEADER?: ClientIpHeader; VERCEL?: string };
+
+const onVercelInProduction = (env: ClientIpEnv) => env.NODE_ENV === "production" && env.VERCEL === "1";
 
 /**
- * On Vercel the header defaults to `x-vercel-forwarded-for` and `x-forwarded-for` is refused. A
- * production server elsewhere must name its header, so it never trusts a client header by default.
- * Development and test default to `x-forwarded-for`, which `next dev`/`next start` set themselves.
+ * In production on Vercel the header defaults to `x-vercel-forwarded-for` and `x-forwarded-for` is
+ * refused. A production server elsewhere must name its header, so it never trusts a client header by
+ * default. Development and test default to `x-forwarded-for`, which `next dev`/`next start` set
+ * themselves, even with `VERCEL=1` from `vercel env pull`.
  */
-function resolveClientIpHeader(env: { CLIENT_IP_HEADER?: ClientIpHeader; VERCEL?: string }): ClientIpHeader {
-  return env.CLIENT_IP_HEADER ?? (onVercel(env) ? "x-vercel-forwarded-for" : "x-forwarded-for");
+function resolveClientIpHeader(env: ClientIpEnv): ClientIpHeader {
+  return env.CLIENT_IP_HEADER ?? (onVercelInProduction(env) ? "x-vercel-forwarded-for" : "x-forwarded-for");
 }
 
 const envSchema = z.intersection(baseSchema, emailTransportSchema).superRefine((env, ctx) => {
-  if (onVercel(env) && env.CLIENT_IP_HEADER === "x-forwarded-for") {
+  if (env.NODE_ENV !== "production") return;
+  if (onVercelInProduction(env) && env.CLIENT_IP_HEADER === "x-forwarded-for") {
     ctx.addIssue({
       code: "custom",
       path: ["CLIENT_IP_HEADER"],
       message: "x-forwarded-for is not allowed on Vercel; leave it unset (x-vercel-forwarded-for)",
     });
   }
-  if (env.NODE_ENV !== "production") return;
-  if (!onVercel(env) && env.CLIENT_IP_HEADER === undefined) {
+  if (!onVercelInProduction(env) && env.CLIENT_IP_HEADER === undefined) {
     ctx.addIssue({
       code: "custom",
       path: ["CLIENT_IP_HEADER"],

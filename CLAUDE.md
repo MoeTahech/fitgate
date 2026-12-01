@@ -246,10 +246,14 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `getRequestIpHash()`. It reads `CLIENT_IP_HEADER` through `clientIpFromHeaders` in
   `src/lib/client-ip.ts` (a separate file so the `@/lib/request-ip` mocks stay valid): a header
   holding exactly one valid address, else null (multiple values, ports, zone ids). Better Auth reads
-  the same header (`advanced.ipAddress.ipAddressHeaders`) and agrees on whether there is an IP.
-  `env.ts` chooses the header: `VERCEL=1` forces `x-vercel-forwarded-for` and refuses
-  `x-forwarded-for`; otherwise production requires `CLIENT_IP_HEADER` (no default, so a client
-  header is never trusted silently); development and test default to `x-forwarded-for`.
+  the same header (`advanced.ipAddress.ipAddressHeaders`); in production both agree on whether there
+  is an IP, while in development and test Better Auth falls back to `127.0.0.1` when there is no
+  valid IP and `getRequestIp()` returns null. `env.ts` chooses the header: in production `VERCEL=1`
+  forces `x-vercel-forwarded-for` and refuses `x-forwarded-for`; otherwise production requires
+  `CLIENT_IP_HEADER` (no default, so a client header is never trusted silently); development and
+  test default to `x-forwarded-for`, even with `VERCEL=1` (`vercel env pull`). Off Vercel,
+  `CLIENT_IP_HEADER` must name a header that holds exactly one address: a proxy that appends to
+  `x-forwarded-for` gives every request no IP.
 - Database: schema in `prisma/schema.prisma`, config in `prisma.config.ts`
   (loads `.env` itself; migrations use `DIRECT_URL`, falling back to `DATABASE_URL`).
   Import the client only via `db` from `src/lib/db.ts`. Generated client lives in

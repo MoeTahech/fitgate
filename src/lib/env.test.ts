@@ -85,17 +85,25 @@ describe("CLIENT_IP_HEADER", () => {
     expect(parseEnv({ ...valid, NODE_ENV: nodeEnv }).CLIENT_IP_HEADER).toBe("x-forwarded-for");
   });
 
-  it.each(["development", "production"])("defaults to x-vercel-forwarded-for on Vercel in %s", (nodeEnv) => {
-    expect(parseEnv({ ...production, NODE_ENV: nodeEnv, VERCEL: "1" }).CLIENT_IP_HEADER).toBe("x-vercel-forwarded-for");
-    expect(
-      parseEnv({ ...production, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER,
-    ).toBe("x-vercel-forwarded-for");
+  it("defaults to x-vercel-forwarded-for on Vercel in production", () => {
+    expect(parseEnv({ ...production, VERCEL: "1" }).CLIENT_IP_HEADER).toBe("x-vercel-forwarded-for");
+    expect(parseEnv({ ...production, VERCEL: "1", CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER).toBe(
+      "x-vercel-forwarded-for",
+    );
   });
 
-  it.each(["development", "test", "production"])("refuses x-forwarded-for on Vercel in %s", (nodeEnv) => {
-    expect(() => parseEnv({ ...production, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-forwarded-for" })).toThrow(
-      /CLIENT_IP_HEADER/,
+  it("refuses x-forwarded-for on Vercel in production", () => {
+    expect(() => parseEnv({ ...production, VERCEL: "1", CLIENT_IP_HEADER: "x-forwarded-for" })).toThrow(/CLIENT_IP_HEADER/);
+  });
+
+  it.each(["development", "test"])("keeps the x-forwarded-for default with VERCEL=1 in %s", (nodeEnv) => {
+    expect(parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1" }).CLIENT_IP_HEADER).toBe("x-forwarded-for");
+    expect(parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-forwarded-for" }).CLIENT_IP_HEADER).toBe(
+      "x-forwarded-for",
     );
+    expect(
+      parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER,
+    ).toBe("x-vercel-forwarded-for");
   });
 
   it("is required in production outside Vercel", () => {
