@@ -21,6 +21,7 @@ env:
   BETTER_AUTH_SECRET: ci-only-not-a-secret-better-auth-000000
   BETTER_AUTH_URL: http://localhost:3000
   HASH_SECRET: ci-only-not-a-secret-hash-secret-0000000
+  CLIENT_IP_HEADER: x-forwarded-for
   UPSTASH_REDIS_REST_URL: http://localhost:8079
   UPSTASH_REDIS_REST_TOKEN: ci-not-a-secret-srh-token
   EMAIL_TRANSPORT: smtp

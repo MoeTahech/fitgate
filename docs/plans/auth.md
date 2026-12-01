@@ -106,7 +106,8 @@ Files: `src/lib/auth/server.ts` (auth instance), `src/lib/auth/client.ts`
   CSRF/origin checks against `trustedOrigins` (defaults to `baseURL`).
 - `advanced.backgroundTasks.handler` uses `after()`, so emails are sent after the
   response without being awaited in the request.
-- `advanced.ipAddress.ipAddressHeaders: ["x-forwarded-for"]` (set by Vercel).
+- `advanced.ipAddress.ipAddressHeaders: ["x-forwarded-for"]` (set by Vercel). Superseded by
+  `deploy-tradeoffs.md`: the header is `CLIENT_IP_HEADER`.
 - Plugins: `nextCookies()`, last.
 - Auth forms are client components calling `authClient` (HTTP through
   `/api/auth`). Server actions never call `auth.api` for these flows, so every

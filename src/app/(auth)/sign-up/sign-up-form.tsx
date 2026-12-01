@@ -9,7 +9,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { TextLink } from "@/components/text-link";
 import { authClient } from "@/lib/auth/client";
 import { describeAuthError } from "@/lib/auth/client-errors";
-import { authPageHref, prefillEmail, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
+import { authPageHref, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
 import { fieldErrors, PASSWORD_MIN_LENGTH, signUpSchema } from "@/lib/auth/schemas";
 import { APP_NAME } from "@/lib/brand";
 import { showFieldErrors } from "@/lib/forms/field-errors";
@@ -18,7 +18,6 @@ import { ResendVerification } from "../resend-verification";
 export function SignUpForm() {
   const params = useSearchParams();
   const next = safeRedirectPath(params.get("next"), "/account");
-  const invitedEmail = prefillEmail(params.get("email"));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -54,7 +53,7 @@ export function SignUpForm() {
             Follow the link in it to continue. The link expires in 1 hour.
           </>
         }
-        footer={<TextLink href={`/sign-in?next=${encodeURIComponent(next)}`}>Back to sign in</TextLink>}
+        footer={<TextLink href={authPageHref("/sign-in", next)}>Back to sign in</TextLink>}
       >
         <ResendVerification email={submittedEmail} callbackURL={verificationCallbackURL(next)} />
       </CenteredCard>
@@ -68,9 +67,7 @@ export function SignUpForm() {
       footer={
         <>
           Already have an account?{" "}
-          <TextLink href={authPageHref("/sign-in", next, invitedEmail)}>
-            Sign in
-          </TextLink>
+          <TextLink href={authPageHref("/sign-in", next)}>Sign in</TextLink>
         </>
       }
     >
@@ -83,7 +80,6 @@ export function SignUpForm() {
           type="email"
           label="Email"
           autoComplete="email"
-          defaultValue={invitedEmail}
           required
           error={errors.email}
         />

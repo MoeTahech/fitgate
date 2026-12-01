@@ -68,9 +68,54 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "http://fitgate.app" })).toThrow(
       /BETTER_AUTH_URL/,
     );
-    expect(parseEnv({ ...valid, NODE_ENV: "production" }).BETTER_AUTH_URL).toBe("http://localhost:3000");
-    expect(parseEnv({ ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "https://fitgate.app" }).NODE_ENV).toBe(
-      "production",
+    expect(parseEnv({ ...valid, NODE_ENV: "production", CLIENT_IP_HEADER: "x-forwarded-for" }).BETTER_AUTH_URL).toBe(
+      "http://localhost:3000",
     );
+    expect(
+      parseEnv({ ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "https://fitgate.app", CLIENT_IP_HEADER: "x-forwarded-for" })
+        .NODE_ENV,
+    ).toBe("production");
+  });
+});
+
+describe("CLIENT_IP_HEADER", () => {
+  const production = { ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "https://fitgate.app" };
+
+  it.each(["development", "test"])("defaults to x-forwarded-for in %s", (nodeEnv) => {
+    expect(parseEnv({ ...valid, NODE_ENV: nodeEnv }).CLIENT_IP_HEADER).toBe("x-forwarded-for");
+  });
+
+  it("defaults to x-vercel-forwarded-for on Vercel in production", () => {
+    expect(parseEnv({ ...production, VERCEL: "1" }).CLIENT_IP_HEADER).toBe("x-vercel-forwarded-for");
+    expect(parseEnv({ ...production, VERCEL: "1", CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER).toBe(
+      "x-vercel-forwarded-for",
+    );
+  });
+
+  it("refuses x-forwarded-for on Vercel in production", () => {
+    expect(() => parseEnv({ ...production, VERCEL: "1", CLIENT_IP_HEADER: "x-forwarded-for" })).toThrow(/CLIENT_IP_HEADER/);
+  });
+
+  it.each(["development", "test"])("keeps the x-forwarded-for default with VERCEL=1 in %s", (nodeEnv) => {
+    expect(parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1" }).CLIENT_IP_HEADER).toBe("x-forwarded-for");
+    expect(parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-forwarded-for" }).CLIENT_IP_HEADER).toBe(
+      "x-forwarded-for",
+    );
+    expect(
+      parseEnv({ ...valid, NODE_ENV: nodeEnv, VERCEL: "1", CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER,
+    ).toBe("x-vercel-forwarded-for");
+  });
+
+  it("is required in production outside Vercel", () => {
+    expect(() => parseEnv(production)).toThrow(/CLIENT_IP_HEADER/);
+    expect(() => parseEnv({ ...production, VERCEL: "0" })).toThrow(/CLIENT_IP_HEADER/);
+    expect(parseEnv({ ...production, CLIENT_IP_HEADER: "x-forwarded-for" }).CLIENT_IP_HEADER).toBe("x-forwarded-for");
+    expect(parseEnv({ ...production, CLIENT_IP_HEADER: "x-vercel-forwarded-for" }).CLIENT_IP_HEADER).toBe(
+      "x-vercel-forwarded-for",
+    );
+  });
+
+  it.each(["x-real-ip", "X-Forwarded-For", ""])("refuses the header name %j", (header) => {
+    expect(() => parseEnv({ ...valid, CLIENT_IP_HEADER: header })).toThrow(/CLIENT_IP_HEADER/);
   });
 });

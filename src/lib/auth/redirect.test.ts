@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authPageHref, prefillEmail, safeRedirectPath } from "./redirect";
+import { authPageHref, safeRedirectPath } from "./redirect";
 
 describe("safeRedirectPath", () => {
   it.each([
@@ -32,31 +32,18 @@ describe("safeRedirectPath", () => {
   });
 });
 
-describe("prefillEmail", () => {
-  it("returns a valid address, trimmed and lowercased", () => {
-    expect(prefillEmail("  Pat.Partner@Example.test ")).toBe("pat.partner@example.test");
-  });
-
-  it.each([[null], [undefined], [""], ["not-an-email"], ["a@b"], [`${"a".repeat(300)}@example.test`]])("ignores %j", (input) => {
-    expect(prefillEmail(input)).toBeUndefined();
-  });
-});
-
 describe("authPageHref", () => {
-  it("returns to `next` without an email", () => {
-    expect(authPageHref("/sign-in", "/invite/membership/abc")).toBe("/sign-in?next=%2Finvite%2Fmembership%2Fabc");
-  });
-
-  it("adds the email for prefilling", () => {
-    const href = authPageHref("/sign-up", "/invite/membership/abc", "pat@example.test");
+  it("returns to `next` and carries nothing else", () => {
+    const href = authPageHref("/sign-up", "/invite/membership/abc");
+    expect(href).toBe("/sign-up?next=%2Finvite%2Fmembership%2Fabc");
     const url = new URL(href, "http://fitgate.invalid");
     expect(url.pathname).toBe("/sign-up");
-    expect(url.searchParams.get("next")).toBe("/invite/membership/abc");
-    expect(url.searchParams.get("email")).toBe("pat@example.test");
+    expect([...url.searchParams.keys()]).toEqual(["next"]);
   });
 
   it("encodes characters that would end the value", () => {
-    const url = new URL(authPageHref("/sign-in", "/x", "a+b&c=d@example.test"), "http://fitgate.invalid");
-    expect(url.searchParams.get("email")).toBe("a+b&c=d@example.test");
+    const url = new URL(authPageHref("/sign-in", "/x?a=1&b=2#top"), "http://fitgate.invalid");
+    expect([...url.searchParams.keys()]).toEqual(["next"]);
+    expect(url.searchParams.get("next")).toBe("/x?a=1&b=2#top");
   });
 });

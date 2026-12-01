@@ -15,9 +15,14 @@ function forwardedFor(value: string) {
 }
 
 describe("getRequestIp", () => {
-  it("returns the first x-forwarded-for address, trimmed", async () => {
-    forwardedFor(" 203.0.113.7 , 10.0.0.1, 10.0.0.2");
+  it("returns a single address, trimmed", async () => {
+    forwardedFor(" 203.0.113.7 ");
     await expect(getRequestIp()).resolves.toBe("203.0.113.7");
+  });
+
+  it("returns null for multiple values", async () => {
+    forwardedFor("203.0.113.7, 10.0.0.1, 10.0.0.2");
+    await expect(getRequestIp()).resolves.toBeNull();
   });
 
   it("returns a single IPv6 address", async () => {
@@ -25,16 +30,16 @@ describe("getRequestIp", () => {
     await expect(getRequestIp()).resolves.toBe("2001:db8::1");
   });
 
-  it("returns null without the header or with a blank first entry", async () => {
+  it("returns null without the header or with only blank entries", async () => {
     await expect(getRequestIp()).resolves.toBeNull();
-    forwardedFor(" , 10.0.0.1");
+    forwardedFor(" , ");
     await expect(getRequestIp()).resolves.toBeNull();
   });
 });
 
 describe("getRequestIpHash", () => {
   it("hashes the address getRequestIp returns", async () => {
-    forwardedFor("203.0.113.7, 10.0.0.1");
+    forwardedFor("203.0.113.7");
     await expect(getRequestIpHash()).resolves.toBe(keyedHash("ip", "203.0.113.7"));
   });
 

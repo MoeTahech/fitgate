@@ -12,7 +12,7 @@ import { describeAuthError } from "@/lib/auth/client-errors";
 import { hardNavigate } from "@/lib/auth/navigation";
 import { APP_NAME } from "@/lib/brand";
 import { showFieldErrors } from "@/lib/forms/field-errors";
-import { authPageHref, prefillEmail, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
+import { authPageHref, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
 import { fieldErrors, signInSchema } from "@/lib/auth/schemas";
 import { ResendVerification } from "../resend-verification";
 
@@ -21,7 +21,6 @@ const INVALID_CREDENTIALS = "Incorrect email or password.";
 export function SignInForm() {
   const params = useSearchParams();
   const next = safeRedirectPath(params.get("next"), "/account");
-  const invitedEmail = prefillEmail(params.get("email"));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
@@ -57,9 +56,7 @@ export function SignInForm() {
       footer={
         <>
           New to {APP_NAME}?{" "}
-          <TextLink href={authPageHref("/sign-up", next, invitedEmail)}>
-            Create an account
-          </TextLink>
+          <TextLink href={authPageHref("/sign-up", next)}>Create an account</TextLink>
         </>
       }
     >
@@ -75,7 +72,6 @@ export function SignInForm() {
           type="email"
           label="Email"
           autoComplete="email"
-          defaultValue={invitedEmail}
           required
           error={errors.email}
         />

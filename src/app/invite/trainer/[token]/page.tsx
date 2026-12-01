@@ -7,6 +7,7 @@ import { SignOutButton } from "@/components/sign-out-button";
 import { TextLink } from "@/components/text-link";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { authPageHref } from "@/lib/auth/redirect";
 import { getSessionUser } from "@/lib/auth/session";
 import { APP_NAME } from "@/lib/brand";
 import { findInviteByToken } from "@/lib/services/trainer-invites";
@@ -50,13 +51,13 @@ async function InviteView({ params }: { params: PageProps<"/invite/trainer/[toke
       <CenteredCard title="You're invited to join as a trainer" description={description}>
         <div className="flex flex-col gap-3">
           <Link
-            href={`/sign-in?next=${encodeURIComponent(returnTo)}`}
+            href={authPageHref("/sign-in", returnTo)}
             className={buttonVariants({ size: "lg" })}
           >
             Sign in to accept
           </Link>
           <Link
-            href={`/sign-up?next=${encodeURIComponent(returnTo)}`}
+            href={authPageHref("/sign-up", returnTo)}
             className={buttonVariants({ variant: "outline", size: "lg" })}
           >
             Create an account
@@ -79,7 +80,7 @@ async function InviteView({ params }: { params: PageProps<"/invite/trainer/[toke
         }
       >
         <SignOutButton
-          redirectTo={`/sign-in?next=${encodeURIComponent(returnTo)}`}
+          redirectTo={authPageHref("/sign-in", returnTo)}
           size="lg"
           fullWidth
         />

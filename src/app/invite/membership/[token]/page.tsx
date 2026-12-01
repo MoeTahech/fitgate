@@ -53,13 +53,13 @@ async function InviteView({ params }: { params: PageProps<"/invite/membership/[t
       <CenteredCard title="You're invited to share a membership" description={description}>
         <div className="flex flex-col gap-3">
           <Link
-            href={authPageHref("/sign-in", returnTo, invite.email)}
+            href={authPageHref("/sign-in", returnTo)}
             className={buttonVariants({ size: "lg" })}
           >
             Sign in to accept
           </Link>
           <Link
-            href={authPageHref("/sign-up", returnTo, invite.email)}
+            href={authPageHref("/sign-up", returnTo)}
             className={buttonVariants({ variant: "outline", size: "lg" })}
           >
             Create an account
@@ -82,7 +82,7 @@ async function InviteView({ params }: { params: PageProps<"/invite/membership/[t
         }
       >
         <SignOutButton
-          redirectTo={authPageHref("/sign-in", returnTo, invite.email)}
+          redirectTo={authPageHref("/sign-in", returnTo)}
           size="lg"
           fullWidth
         />
