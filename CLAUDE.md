@@ -36,7 +36,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   in compose). Rate limiter is our own Lua script, not `@upstash/ratelimit`
   (its scripts use an Upstash-only flag that local Redis rejects).
 - Email via nodemailer: Mailpit locally (`EMAIL_TRANSPORT=smtp`) or `console`;
-  production provider not chosen yet.
+  production provider not chosen yet. The sender is `{ name: APP_NAME, address:
+  env.EMAIL_FROM_ADDRESS }` (a bare address, `z.email()`), passed to nodemailer as an address
+  object; never put a display name in env.
 - UI: shadcn/ui (`base-nova` style, `components.json`) on Base UI (`@base-ui/react`),
   `class-variance-authority`, `lucide-react` icons, `tw-animate-css`. Class merging via
   `cn` from `@/lib/utils` (re-exports the `cn` package; never import `cn` directly). The

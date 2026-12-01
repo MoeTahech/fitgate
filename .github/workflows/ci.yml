@@ -26,7 +26,7 @@ env:
   EMAIL_TRANSPORT: smtp
   SMTP_HOST: localhost
   SMTP_PORT: "1025"
-  EMAIL_FROM: "FitGate CI <no-reply@fitgate.local>"
+  EMAIL_FROM_ADDRESS: no-reply@fitgate.local
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:

@@ -14,7 +14,7 @@ const valid = {
   EMAIL_TRANSPORT: "smtp",
   SMTP_HOST: "localhost",
   SMTP_PORT: "1025",
-  EMAIL_FROM: "Example Gym <no-reply@fitgate.local>",
+  EMAIL_FROM_ADDRESS: "no-reply@example.test",
 };
 
 function omit(source: Record<string, string>, ...keys: string[]) {
@@ -43,6 +43,18 @@ describe("parseEnv", () => {
     expect(message).toContain("HASH_SECRET");
     expect(message).toContain("BETTER_AUTH_SECRET");
     expect(message).not.toContain(leaked);
+  });
+
+  it("requires EMAIL_FROM_ADDRESS and does not accept the old EMAIL_FROM", () => {
+    expect(() =>
+      parseEnv({ ...omit(valid, "EMAIL_FROM_ADDRESS"), EMAIL_FROM: "Example Gym <no-reply@example.test>" }),
+    ).toThrow(/EMAIL_FROM_ADDRESS/);
+  });
+
+  it("accepts only a bare email address as the sender address", () => {
+    for (const address of ["Example Gym <no-reply@example.test>", "no-reply", ""]) {
+      expect(() => parseEnv({ ...valid, EMAIL_FROM_ADDRESS: address })).toThrow(/EMAIL_FROM_ADDRESS/);
+    }
   });
 
   it("requires SMTP settings for the smtp transport", () => {
