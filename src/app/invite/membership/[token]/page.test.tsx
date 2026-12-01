@@ -27,7 +27,7 @@ async function seedInvite(email: string) {
 }
 
 function renderPage(token: string) {
-  return renderServerMarkup(<MembershipInvitePage params={Promise.resolve({ token })} />);
+  return renderServerMarkup(<MembershipInvitePage params={Promise.resolve({ token })} searchParams={Promise.resolve({})} />);
 }
 
 describe("membership invite page, signed out", () => {
