@@ -5,6 +5,7 @@ import { APIError, createAuthMiddleware, getIP } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { APP_NAME } from "@/lib/brand";
+import { CLIENT_IP_HEADER } from "@/lib/client-ip";
 import { db } from "@/lib/db";
 import { alreadyRegisteredEmail, passwordResetEmail, sendEmail, verificationEmail } from "@/lib/email";
 import { env } from "@/lib/env";
@@ -130,7 +131,7 @@ export const auth = betterAuth({
   advanced: {
     useSecureCookies: env.BETTER_AUTH_URL.startsWith("https://"),
     cookiePrefix: AUTH_COOKIE_PREFIX,
-    ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
+    ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     backgroundTasks: {
       handler(promise) {
         try {

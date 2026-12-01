@@ -1,8 +1,10 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/auth/[...all]/route";
+import { CLIENT_IP_HEADER } from "@/lib/client-ip";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
+import { auth } from "./server";
 import { resetDatabase } from "../../../tests/support/database";
 import { deleteMessages, readMessageText, waitForMessages } from "../../../tests/support/mailpit";
 
@@ -178,6 +180,10 @@ describe("sign-out", () => {
 });
 
 describe("per-IP limits", () => {
+  it("reads the client IP from the same header as our helpers", () => {
+    expect(auth.options.advanced?.ipAddress?.ipAddressHeaders).toEqual([CLIENT_IP_HEADER]);
+  });
+
   it("limits sign-ups per IP and adds Retry-After", async () => {
     const ip = randomIp();
     const statuses: number[] = [];
