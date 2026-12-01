@@ -517,12 +517,16 @@ In this order:
    setting in GitHub.
 2. **App name** in one `APP_NAME` constant, also used as the email sender name (the
    address comes from `EMAIL_FROM_ADDRESS`). Done.
-3. **Name and domain:** choose the app name and buy the domain, then rename `APP_NAME`
-   (email sending is tied to the domain, so it comes before staging).
+3. **Name and domain:** name chosen (RackLane) and `APP_NAME` renamed. Buying the domain is
+   deferred (budget): racklane.com is taken, so it will be racklane.app or getracklane.com,
+   bought when staging must email other people, at the latest before the production
+   deployment.
 4. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
    IP from Vercel instead of the first `x-forwarded-for` value, and recheck `npm audit`.
-5. **Staging deploy** on the domain (Vercel + Neon + Upstash + email sent from the
-   domain). PR previews stay on `*.vercel.app`; staging and production both use the domain.
+5. **Staging deploy** on `*.vercel.app`, like PR previews (Vercel + Neon + Upstash + an
+   email provider). The email provider stays in test mode (sends only to the account owner)
+   until the domain is bought. Moving staging to `staging.<domain>` later is configuration
+   only (Vercel domain, DNS, app URL env vars, email domain verification).
 6. **Responsive and accessibility pass**, tested on real phones against staging. Moved up
    from the old milestone 6.
 7. **Notifications (email v1):** freeze approved or rejected; partner removed or left (tell
