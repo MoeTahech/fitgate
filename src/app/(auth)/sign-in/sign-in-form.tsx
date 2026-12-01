@@ -10,6 +10,7 @@ import { TextLink } from "@/components/text-link";
 import { authClient } from "@/lib/auth/client";
 import { describeAuthError } from "@/lib/auth/client-errors";
 import { hardNavigate } from "@/lib/auth/navigation";
+import { APP_NAME } from "@/lib/brand";
 import { showFieldErrors } from "@/lib/forms/field-errors";
 import { authPageHref, prefillEmail, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
 import { fieldErrors, signInSchema } from "@/lib/auth/schemas";
@@ -55,7 +56,7 @@ export function SignInForm() {
       title="Sign in"
       footer={
         <>
-          New to FitGate?{" "}
+          New to {APP_NAME}?{" "}
           <TextLink href={authPageHref("/sign-up", next, invitedEmail)}>
             Create an account
           </TextLink>

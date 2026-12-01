@@ -11,6 +11,7 @@ import { authClient } from "@/lib/auth/client";
 import { describeAuthError } from "@/lib/auth/client-errors";
 import { authPageHref, prefillEmail, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
 import { fieldErrors, PASSWORD_MIN_LENGTH, signUpSchema } from "@/lib/auth/schemas";
+import { APP_NAME } from "@/lib/brand";
 import { showFieldErrors } from "@/lib/forms/field-errors";
 import { ResendVerification } from "../resend-verification";
 
@@ -63,7 +64,7 @@ export function SignUpForm() {
   return (
     <CenteredCard
       title="Create your account"
-      description="Join FitGate to manage your membership and book classes."
+      description={`Join ${APP_NAME} to manage your membership and book classes.`}
       footer={
         <>
           Already have an account?{" "}

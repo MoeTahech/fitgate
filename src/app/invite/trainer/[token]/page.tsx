@@ -8,14 +8,15 @@ import { TextLink } from "@/components/text-link";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getSessionUser } from "@/lib/auth/session";
+import { APP_NAME } from "@/lib/brand";
 import { findInviteByToken } from "@/lib/services/trainer-invites";
 import { AcceptInviteForm } from "./accept-form";
 
 export const metadata: Metadata = { title: "Trainer invite", referrer: "no-referrer", robots: { index: false } };
 
 const UNUSABLE = {
-  expired: { title: "This invite has expired", body: "Ask a FitGate admin to send you a new invite." },
-  revoked: { title: "This invite was withdrawn", body: "Ask a FitGate admin if you think this is a mistake." },
+  expired: { title: "This invite has expired", body: `Ask a ${APP_NAME} admin to send you a new invite.` },
+  revoked: { title: "This invite was withdrawn", body: `Ask a ${APP_NAME} admin if you think this is a mistake.` },
   accepted: { title: "This invite has been used", body: "If you accepted it, your account already has trainer access." },
   not_found: { title: "Invite not found", body: "Check that you opened the full link from your email." },
 } as const;
@@ -30,7 +31,7 @@ async function InviteView({ params }: { params: PageProps<"/invite/trainer/[toke
     return (
       <CenteredCard title={copy.title} description={copy.body}>
         <TextLink href="/" className="text-sm">
-          Back to FitGate
+          Back to {APP_NAME}
         </TextLink>
       </CenteredCard>
     );

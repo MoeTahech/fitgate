@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_NAME } from "@/lib/brand";
 import { generateToken, sha256 } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -140,10 +141,10 @@ describe("createMembershipInvite", () => {
 
     expect(await sendMembershipInvite(issued)).toBe(true);
     const [message] = await waitForMessages(email);
-    expect(message?.Subject).toBe("You're invited to share a FitGate membership");
+    expect(message?.Subject).toBe(`You're invited to share a ${APP_NAME} membership`);
     const text = await readMessageText(message.ID);
     expect(text).toContain(`${env.BETTER_AUTH_URL}/invite/membership/${issued.token}`);
-    expect(text).toContain("Sam Owner invited you to share their Couples Premium membership at FitGate.");
+    expect(text).toContain(`Sam Owner invited you to share their Couples Premium membership at ${APP_NAME}.`);
     expect(text).toContain("The invite expires on 9 December 2026 at 10:00.");
   });
 

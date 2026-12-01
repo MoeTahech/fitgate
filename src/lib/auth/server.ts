@@ -4,6 +4,7 @@ import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getIP } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
+import { APP_NAME } from "@/lib/brand";
 import { db } from "@/lib/db";
 import { alreadyRegisteredEmail, passwordResetEmail, sendEmail, verificationEmail } from "@/lib/email";
 import { env } from "@/lib/env";
@@ -45,7 +46,7 @@ async function withinRecipientBudget(email: string): Promise<boolean> {
 }
 
 export const auth = betterAuth({
-  appName: "FitGate",
+  appName: APP_NAME,
   baseURL: env.BETTER_AUTH_URL,
   secret: env.BETTER_AUTH_SECRET,
   database: prismaAdapter(db, { provider: "postgresql", transaction: true }),

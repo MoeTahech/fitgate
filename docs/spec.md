@@ -81,7 +81,7 @@ ends under Membership usage limits).
     reveals whether the email already holds a base seat; that is only checked at
     acceptance and shown to the accepter.
   - The invite page prefills the invited email on sign-in and sign-up via the URL
-    (`email=` query param). Accepted for now; going live step 3 (Deployment trade-offs)
+    (`email=` query param). Accepted for now; going live step 4 (Deployment trade-offs)
     takes the invited email out of invite URLs because of log exposure.
   - The owner or an admin can remove the partner, and the partner can leave; either
     frees the seat. A new partner can join only after a cooldown (see Partner cooldown
@@ -515,19 +515,22 @@ In this order:
    and the migration drift check. Moved up from the old milestone 5. Done (plan in
    `docs/plans/ci.md`); requiring the `CI passed` check in branch protection is the owner's
    setting in GitHub.
-2. **App name** in one `APP_NAME` constant, also used as the email sender name.
-3. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
+2. **App name** in one `APP_NAME` constant, also used as the email sender name (the
+   address comes from `EMAIL_FROM_ADDRESS`). Done.
+3. **Name and domain:** choose the app name and buy the domain, then rename `APP_NAME`
+   (email sending is tied to the domain, so it comes before staging).
+4. **Deployment trade-offs:** take the invited email out of invite URLs, read the client
    IP from Vercel instead of the first `x-forwarded-for` value, and recheck `npm audit`.
-4. **Staging deploy** on `*.vercel.app` (Vercel + Neon + Upstash + a test email sender).
-5. **Responsive and accessibility pass**, tested on real phones against staging. Moved up
+5. **Staging deploy** on the domain (Vercel + Neon + Upstash + email sent from the
+   domain). PR previews stay on `*.vercel.app`; staging and production both use the domain.
+6. **Responsive and accessibility pass**, tested on real phones against staging. Moved up
    from the old milestone 6.
-6. **Notifications (email v1):** freeze approved or rejected; partner removed or left (tell
+7. **Notifications (email v1):** freeze approved or rejected; partner removed or left (tell
    the removed partner, and tell the owner when a partner leaves); membership ends in 3
    days; payment recorded (receipt). Reminders run as a scheduled job (Vercel Cron);
    access never depends on it. In-app notifications and class reminders come later with
    Classes. Stripe sends its own payment emails.
-7. **Brand and polish** (name, domain, logo, landing page) once the name is chosen, then
-   the **production deployment** on the real domain.
+8. **Logo and landing page**, then the **production deployment** on the real domain.
 
 ### Remaining milestones
 In this order:

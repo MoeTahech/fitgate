@@ -1,4 +1,5 @@
 import "server-only";
+import { APP_NAME } from "@/lib/brand";
 import { env } from "@/lib/env";
 import { consoleTransport, smtpTransport } from "./transports";
 
@@ -9,7 +10,9 @@ export type EmailMessage = {
   html: string;
 };
 
-export type OutgoingEmail = EmailMessage & { from: string };
+export type EmailSender = { name: string; address: string };
+
+export type OutgoingEmail = EmailMessage & { from: EmailSender };
 
 export interface EmailTransport {
   send(email: OutgoingEmail): Promise<void>;
@@ -28,7 +31,7 @@ function describeFailure(error: unknown): Record<string, unknown> {
   return { name, code, responseCode, command };
 }
 
-export function createEmailSender(transport: EmailTransport, from: string) {
+export function createEmailSender(transport: EmailTransport, from: EmailSender) {
   return async function send(message: EmailMessage): Promise<void> {
     try {
       await transport.send({ ...message, from });
@@ -47,7 +50,7 @@ function getDefaultSender() {
       env.EMAIL_TRANSPORT === "smtp"
         ? smtpTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT })
         : consoleTransport();
-    defaultSender = createEmailSender(transport, env.EMAIL_FROM);
+    defaultSender = createEmailSender(transport, { name: APP_NAME, address: env.EMAIL_FROM_ADDRESS });
   }
   return defaultSender;
 }

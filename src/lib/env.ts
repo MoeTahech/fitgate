@@ -14,7 +14,7 @@ const baseSchema = z.object({
   HASH_SECRET: secret,
   UPSTASH_REDIS_REST_URL: httpUrl,
   UPSTASH_REDIS_REST_TOKEN: z.string().min(1),
-  EMAIL_FROM: z.string().min(3),
+  EMAIL_FROM_ADDRESS: z.email(),
 });
 
 const emailTransportSchema = z.discriminatedUnion("EMAIL_TRANSPORT", [

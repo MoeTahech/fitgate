@@ -1,9 +1,8 @@
 import "server-only";
+import { APP_NAME } from "@/lib/brand";
 import { formatLocal } from "@/lib/time";
 
 export type EmailContent = { subject: string; text: string; html: string };
-
-const APP_NAME = "FitGate";
 
 function escapeHtml(value: string): string {
   return value

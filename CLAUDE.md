@@ -36,7 +36,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   in compose). Rate limiter is our own Lua script, not `@upstash/ratelimit`
   (its scripts use an Upstash-only flag that local Redis rejects).
 - Email via nodemailer: Mailpit locally (`EMAIL_TRANSPORT=smtp`) or `console`;
-  production provider not chosen yet.
+  production provider not chosen yet. The sender is `{ name: APP_NAME, address:
+  env.EMAIL_FROM_ADDRESS }` (a bare address, `z.email()`), passed to nodemailer as an address
+  object; never put a display name in env.
 - UI: shadcn/ui (`base-nova` style, `components.json`) on Base UI (`@base-ui/react`),
   `class-variance-authority`, `lucide-react` icons, `tw-animate-css`. Class merging via
   `cn` from `@/lib/utils` (re-exports the `cn` package; never import `cn` directly). The
@@ -150,6 +152,13 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Tailwind v4 runs through a Turbopack rule; imported via `@import "tailwindcss"`
   in `src/app/globals.css`.
 - Path alias: `@/*` -> `src/*`.
+- The app name lives only in `APP_NAME` (`src/lib/brand.ts`, client-safe), guarded by
+  `tests/ui/app-name.test.ts`, which fails when APP_NAME's current value appears (case-sensitive) in
+  any `.ts`/`.tsx` under `src/` or `tests/` outside `brand.ts` and `src/generated`, so a rename is
+  a one-line edit in `brand.ts`. Lowercase `fitgate` internal identifiers (cookie prefix, keyedHash
+  prefix, lock keys, DB names) are not the brand and must not follow a rename. The guard scans only
+  `.ts`/`.tsx` under `src/` and `tests/`, and `GymSettings.name` (seeded in `prisma/seed.ts`) is
+  the gym's name, not the product name, so it does not follow a rename.
 - Business logic goes in `src/lib/services/`; route handlers stay thin.
 - Audit rows: `audit(tx, entry)` from `src/lib/services/audit.ts`, always with the
   transaction of the change.
