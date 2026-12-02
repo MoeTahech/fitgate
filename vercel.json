@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:vercel",
+  "ignoreCommand": "[ \"$VERCEL_ENV\" != \"production\" ]",
+  "regions": ["fra1"]
+}
