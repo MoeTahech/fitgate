@@ -169,7 +169,8 @@ Tests:
   upgrade needs the owner's approval). No `overrides` pin: it doesn't reach the app.
 - **Admin search URLs** (`/admin/members?q=`, `/admin/users?q=`) are GET forms. An email an admin
   types ends up in the URL and the access logs. That's admin-entered, not built from stored data,
-  and bookmarkable or paginated search depends on it. Flagged for a decision later.
+  and bookmarkable or paginated search depends on it. Decided in `docs/security.md` (Decisions):
+  `?q=` stays in the URL.
 - Invite tokens in URLs (`/invite/…/<token>`, and in `next` on the auth pages). That's inherent to
   emailed links: single use, stored hashed, valid 7 days, and the invite pages send `no-referrer`.
 - `/64` masking for the trial IP limit (decision 7).
