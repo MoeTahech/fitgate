@@ -1,7 +1,6 @@
 import "server-only";
 import { z } from "zod";
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+import { isLoopbackHost } from "./loopback";
 
 /**
  * Request headers the client IP may come from. On Vercel the edge sets `x-vercel-forwarded-for`
@@ -32,6 +31,8 @@ const emailTransportSchema = z.discriminatedUnion("EMAIL_TRANSPORT", [
     EMAIL_TRANSPORT: z.literal("smtp"),
     SMTP_HOST: z.string().min(1),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535),
+    SMTP_USER: z.string().min(1).optional(),
+    SMTP_PASSWORD: z.string().min(1).optional(),
   }),
   z.object({ EMAIL_TRANSPORT: z.literal("console") }),
 ]);
@@ -51,7 +52,25 @@ function resolveClientIpHeader(env: ClientIpEnv): ClientIpHeader {
 }
 
 const envSchema = z.intersection(baseSchema, emailTransportSchema).superRefine((env, ctx) => {
+  if (env.EMAIL_TRANSPORT === "smtp" && (env.SMTP_USER === undefined) !== (env.SMTP_PASSWORD === undefined)) {
+    ctx.addIssue({
+      code: "custom",
+      path: [env.SMTP_USER === undefined ? "SMTP_USER" : "SMTP_PASSWORD"],
+      message: "set both SMTP_USER and SMTP_PASSWORD, or neither",
+    });
+  }
   if (env.NODE_ENV !== "production") return;
+  if (
+    env.EMAIL_TRANSPORT === "smtp" &&
+    !isLoopbackHost(env.SMTP_HOST) &&
+    (env.SMTP_USER === undefined || env.SMTP_PASSWORD === undefined)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["SMTP_USER"],
+      message: "SMTP_USER and SMTP_PASSWORD are required in production unless SMTP_HOST is loopback",
+    });
+  }
   if (onVercelInProduction(env) && env.CLIENT_IP_HEADER === "x-forwarded-for") {
     ctx.addIssue({
       code: "custom",
@@ -74,7 +93,7 @@ const envSchema = z.intersection(baseSchema, emailTransportSchema).superRefine((
     });
   }
   const authUrl = new URL(env.BETTER_AUTH_URL);
-  if (authUrl.protocol !== "https:" && !LOOPBACK_HOSTS.has(authUrl.hostname)) {
+  if (authUrl.protocol !== "https:" && !isLoopbackHost(authUrl.hostname)) {
     ctx.addIssue({
       code: "custom",
       path: ["BETTER_AUTH_URL"],
