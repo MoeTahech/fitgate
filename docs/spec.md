@@ -461,6 +461,15 @@ indexes live as raw SQL in the migrations.
 ## Security
 - Auth via Better Auth: hashed passwords, email verification, secure session
   cookies; password reset by single-use, expiring links.
+- Passwords on sign-up, reset and change are checked against Have I Been Pwned
+  (k-anonymity: only a 5-character SHA-1 prefix leaves the server). A breached password
+  is refused; if the service can't be reached the password is accepted and the outage
+  is logged. The first admin's password gets the same check.
+- Admin accounts get two-factor authentication before the production deployment
+  (planned, own PR).
+- Vulnerability reports go through GitHub private vulnerability reporting (`SECURITY.md`).
+  The threat model, the OWASP Top 10 mapped to the code, and the known gaps and who owns
+  them are in `docs/security.md`.
 - Every request checks role and ownership: users only access their own data,
   whatever ID is sent.
 - Prices always come from the server's plan record, never from the client.
@@ -536,7 +545,10 @@ In this order:
    days; payment recorded (receipt). Reminders run as a scheduled job (Vercel Cron);
    access never depends on it. In-app notifications and class reminders come later with
    Classes. Stripe sends its own payment emails.
-8. **Logo and landing page**, then the **production deployment** on the real domain.
+8. **Security before production** (baseline in `docs/plans/security-baseline.md`, gaps in
+   `docs/security.md`): admin two-factor authentication (own PR), a manual IDOR pass over
+   the actions and read models, and a `/security-review` of the branch.
+9. **Logo and landing page**, then the **production deployment** on the real domain.
 
 ### Remaining milestones
 In this order:

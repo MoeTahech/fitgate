@@ -130,6 +130,13 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `createThreeMonthPlan` (30 freeze days) and `createYearlyPlan` (60); `createPlan` defaults to
   `maxFreezeDaysPerYear: 0`, so freeze tests use one of those; `createFreeze` takes a `category`,
   default `OTHER`; `createOwnedMembership`); `expectMembershipError` in `tests/support/membership-errors.ts`.
+- Tests never reach the internet: `tests/setup.ts` installs the `fetch` guard from
+  `tests/support/outbound-fetch.ts`. Only the hostnames `localhost`, `127.0.0.1` and `[::1]` pass
+  through, on any port (SRH, Mailpit); any other host throws `Outbound request to <host> blocked
+  in tests`. Requests to `api.pwnedpasswords.com` are answered by a fake that defaults to "clean"
+  and is reset after each test; steer it with the `pwned` helpers (`breached`, `malformed`,
+  `unavailable`, `requests`, `reset`). The guard covers `fetch` only, not `node:http`/`https` or
+  raw sockets, so new code that reaches the network another way needs its own stub.
 - CI runs the same suite with fixed throwaway env values (workflow-level `env:` in `ci.yml`,
   none of them secrets) and service containers published on `localhost`: Postgres 5432 (compose
   uses 5433 on the host only), SRH 8079, Mailpit SMTP 1025 / UI 8025. Tests must not assume
@@ -263,12 +270,28 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   All timestamps are `timestamptz`.
 - Env: read server config only via `env` from `src/lib/env.ts` (Zod-validated;
   `src/instrumentation.ts` validates at startup). Add new vars there and to `.env.example`.
+  Never set `BETTER_AUTH_TRUSTED_ORIGINS`: Better Auth reads it directly from the environment,
+  bypassing `env.ts`, and it would widen the trusted origins beyond `BETTER_AUTH_URL` (see
+  `docs/security.md`).
 - Auth (`src/lib/auth/`): `server.ts` is the Better Auth instance, `client.ts`
   the browser client (forms call it over HTTP so every attempt is rate limited),
   `session.ts` the guards, `schemas.ts` shared Zod schemas.
-  `src/app/api/auth/[...all]/route.ts` mounts it.
+  `src/app/api/auth/[...all]/route.ts` mounts it. `breached-password.ts` wraps Better Auth's
+  `haveIBeenPwned` plugin (`breachedPasswordCheck().plugin`, first in `plugins` so it captures the
+  configured hasher, `nextCookies()` stays last) for `BREACHED_PASSWORD_PATHS` (sign-up, reset,
+  change password; a new path that sets a password goes into that list). The plugin fails closed,
+  so `withFailOpen` runs only its lookup (the plugin over a no-op hash) under the timeout, then
+  the configured hasher once: a breached password (error code `PASSWORD_COMPROMISED`) is refused,
+  while an unreachable service (its 500 without a code) or a timeout (`BREACH_CHECK_TIMEOUT_MS`)
+  logs one line without personal data and accepts the password; errors are sorted by code, never
+  by message text. `bootstrapAdmin` has no request context, which the plugin needs, so it checks
+  `isBreachedPassword` itself (after the ADMIN_EXISTS/EMAIL_TAKEN checks) and hashes with
+  `hashPasswordWithoutBreachCheck` from `server.ts` (the configured hasher; never import
+  `hashPassword` from `better-auth/crypto`).
 - `src/proxy.ts` only redirects signed-out visitors (cookie presence) on
   `/admin`, `/trainer`, `/account`. It is never an authorization decision.
+- Security: `SECURITY.md` (how to report), `docs/security.md` (threat model, OWASP Top 10
+  mapped to the code, known gaps and which PR owns each). Update it when a change touches a row.
 - Rate limiting: `rateLimit(policy, identifier)` from `src/lib/rate-limit`;
   policies in its `index.ts`. Redis failures fall back to a per-instance memory limiter.
 - Email: `sendEmail` + templates from `src/lib/email`.
@@ -362,6 +385,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   before rendering code that reads the current time or randomness, directly or
   inside a library (e.g. Better Auth session validation, `new Date()` in queries).
 - Tokens (invites, etc.): `generateToken()` in the link only, `sha256` stored.
+- Keep the Better Auth logger at `warn` or above (the default; `server.ts` sets no `logger`): its
+  info line for a sign-up with an existing email contains the email.
 - Rate limit new sensitive endpoints; limited responses must not reveal whether
   an account exists.
 - The last active admin can't be demoted, anonymized, or deleted

@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { alreadyRegisteredEmail, passwordResetEmail, sendEmail, verificationEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { AUTH_IP_RULES, betterAuthRateLimitStorage, rateLimit, type RateLimitPolicy } from "@/lib/rate-limit";
+import { breachedPasswordCheck } from "./breached-password";
 import {
   AUTH_COOKIE_PREFIX,
   PASSWORD_RESET_TOKEN_TTL_SECONDS,
@@ -45,6 +46,8 @@ const PER_EMAIL_LIMITS: Record<string, { policy: RateLimitPolicy; identifier: (i
 async function withinRecipientBudget(email: string): Promise<boolean> {
   return (await rateLimit("verificationEmail", email.toLowerCase())).success;
 }
+
+const breachCheck = breachedPasswordCheck();
 
 export const auth = betterAuth({
   appName: APP_NAME,
@@ -143,7 +146,16 @@ export const auth = betterAuth({
     },
   },
 
-  plugins: [nextCookies()],
+  plugins: [breachCheck.plugin, nextCookies()],
 });
 
 export type Auth = typeof auth;
+
+/**
+ * Better Auth's configured password hasher, without the breach check, for code that hashes outside
+ * a request (`bootstrapAdmin`, which checks the password with `isBreachedPassword` itself).
+ */
+export async function hashPasswordWithoutBreachCheck(password: string): Promise<string> {
+  await auth.$context;
+  return breachCheck.hashWithoutCheck(password);
+}

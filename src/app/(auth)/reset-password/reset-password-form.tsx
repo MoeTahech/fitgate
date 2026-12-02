@@ -10,7 +10,12 @@ import { SubmitButton } from "@/components/submit-button";
 import { TextLink } from "@/components/text-link";
 import { buttonVariants } from "@/components/ui/button";
 import { authClient } from "@/lib/auth/client";
-import { describeAuthError, isRateLimited } from "@/lib/auth/client-errors";
+import {
+  BREACHED_PASSWORD_MESSAGE,
+  describeAuthError,
+  isBreachedPasswordError,
+  isRateLimited,
+} from "@/lib/auth/client-errors";
 import { fieldErrors, newPasswordSchema, PASSWORD_MIN_LENGTH } from "@/lib/auth/schemas";
 import { showFieldErrors } from "@/lib/forms/field-errors";
 
@@ -27,10 +32,11 @@ export function ResetPasswordForm() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!token) return;
+    const form = event.currentTarget;
     setFormError(null);
-    const parsed = newPasswordSchema.safeParse(Object.fromEntries(new FormData(event.currentTarget)));
+    const parsed = newPasswordSchema.safeParse(Object.fromEntries(new FormData(form)));
     if (!parsed.success) {
-      showFieldErrors(event.currentTarget, fieldErrors(parsed.error), setErrors);
+      showFieldErrors(form, fieldErrors(parsed.error), setErrors);
       return;
     }
     setErrors({});
@@ -38,6 +44,10 @@ export function ResetPasswordForm() {
     const { error } = await authClient.resetPassword({ newPassword: parsed.data.password, token });
     setPending(false);
     if (error) {
+      if (isBreachedPasswordError(error)) {
+        showFieldErrors(form, { password: BREACHED_PASSWORD_MESSAGE }, setErrors);
+        return;
+      }
       setFormError(isRateLimited(error) ? describeAuthError(error) : LINK_INVALID);
       return;
     }

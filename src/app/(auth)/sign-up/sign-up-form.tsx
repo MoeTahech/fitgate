@@ -8,7 +8,7 @@ import { InputField } from "@/components/form-field";
 import { SubmitButton } from "@/components/submit-button";
 import { TextLink } from "@/components/text-link";
 import { authClient } from "@/lib/auth/client";
-import { describeAuthError } from "@/lib/auth/client-errors";
+import { BREACHED_PASSWORD_MESSAGE, describeAuthError, isBreachedPasswordError } from "@/lib/auth/client-errors";
 import { authPageHref, safeRedirectPath, verificationCallbackURL } from "@/lib/auth/redirect";
 import { fieldErrors, PASSWORD_MIN_LENGTH, signUpSchema } from "@/lib/auth/schemas";
 import { APP_NAME } from "@/lib/brand";
@@ -25,10 +25,11 @@ export function SignUpForm() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     setFormError(null);
-    const parsed = signUpSchema.safeParse(Object.fromEntries(new FormData(event.currentTarget)));
+    const parsed = signUpSchema.safeParse(Object.fromEntries(new FormData(form)));
     if (!parsed.success) {
-      showFieldErrors(event.currentTarget, fieldErrors(parsed.error), setErrors);
+      showFieldErrors(form, fieldErrors(parsed.error), setErrors);
       return;
     }
     setErrors({});
@@ -36,6 +37,10 @@ export function SignUpForm() {
     const { error } = await authClient.signUp.email({ ...parsed.data, callbackURL: verificationCallbackURL(next) });
     setPending(false);
     if (error) {
+      if (isBreachedPasswordError(error)) {
+        showFieldErrors(form, { password: BREACHED_PASSWORD_MESSAGE }, setErrors);
+        return;
+      }
       setFormError(describeAuthError(error, "We couldn't create your account. Check your details and try again."));
       return;
     }
