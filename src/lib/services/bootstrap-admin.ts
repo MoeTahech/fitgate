@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
 import { signUpSchema } from "@/lib/auth/schemas";
 import { auth } from "@/lib/auth/server";
@@ -24,7 +25,8 @@ export class BootstrapError extends Error {
 export async function bootstrapAdmin(input: z.input<typeof signUpSchema>): Promise<{ userId: string; email: string }> {
   const { name, email, password } = signUpSchema.parse(input);
   const context = await auth.$context;
-  const passwordHash = await context.password.hash(password);
+  // Better Auth's default hasher; `context.password.hash` runs the breach check, which needs a request.
+  const passwordHash = await hashPassword(password);
   const userId = context.generateId({ model: "user" }) || randomUUID();
   const accountId = context.generateId({ model: "account" }) || randomUUID();
 

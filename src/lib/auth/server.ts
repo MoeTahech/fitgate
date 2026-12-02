@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { alreadyRegisteredEmail, passwordResetEmail, sendEmail, verificationEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { AUTH_IP_RULES, betterAuthRateLimitStorage, rateLimit, type RateLimitPolicy } from "@/lib/rate-limit";
+import { breachedPasswordCheck } from "./breached-password";
 import {
   AUTH_COOKIE_PREFIX,
   PASSWORD_RESET_TOKEN_TTL_SECONDS,
@@ -143,7 +144,7 @@ export const auth = betterAuth({
     },
   },
 
-  plugins: [nextCookies()],
+  plugins: [breachedPasswordCheck(), nextCookies()],
 });
 
 export type Auth = typeof auth;

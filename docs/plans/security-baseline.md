@@ -135,8 +135,9 @@ Each step is one conversation and one commit, ends with `/verify`, and stops bef
 
 ### Step 3: Admin bootstrap and form copy (`feat: breached-password copy and admin check`). Suits Sonnet.
 
-- `src/lib/services/bootstrap-admin.ts`: `hashPassword` plus the `isBreachedPassword` check,
-  `PASSWORD_BREACHED` code (decision 5). `scripts/create-admin.ts`: its message.
+- `src/lib/services/bootstrap-admin.ts`: the `isBreachedPassword` check and the `PASSWORD_BREACHED`
+  code (decision 5). The hasher is already switched to `hashPassword` in step 2, because the plugin
+  broke `bootstrapAdmin` as soon as it was mounted. `scripts/create-admin.ts`: its message.
 - `src/lib/auth/client-errors.ts`: decision 6. `sign-up-form.tsx`, `reset-password-form.tsx`: the
   field error.
 - Tests: `bootstrap-admin.test.ts`:
@@ -144,7 +145,7 @@ Each step is one conversation and one commit, ends with `/verify`, and stops bef
     who can sign in" case already calls `bootstrapAdmin`, then `POST` from
     `@/app/api/auth/[...all]/route` on `/api/auth/sign-in/email` → 200. It stays, and gains a
     wrong-password sign-in → 401, so it proves `hashPassword` matches the hasher Better Auth
-    verifies with (the hasher change in this step).
+    verifies with (the hasher change from step 2).
   - breached → `PASSWORD_BREACHED`, no user, no audit row.
   - HIBP unreachable → admin created, one log line, and the same route-handler sign-in → 200.
 
