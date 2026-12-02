@@ -3,7 +3,7 @@ type ClientError = { status?: number; code?: string } | null | undefined;
 export const RATE_LIMITED_MESSAGE = "Too many attempts. Please wait a few minutes and try again.";
 export const GENERIC_ERROR_MESSAGE = "Something went wrong. Please try again.";
 export const BREACHED_PASSWORD_MESSAGE =
-  "This password has appeared in a data breach, so it's easy to guess. Choose a different one.";
+  "This password is on a list of leaked passwords that attackers try first. Choose one you don't use anywhere else.";
 
 export function isRateLimited(error: ClientError): boolean {
   return error?.status === 429;

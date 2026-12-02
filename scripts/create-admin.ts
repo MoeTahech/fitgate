@@ -15,7 +15,7 @@ import { bootstrapAdmin, BootstrapError, type BootstrapErrorCode } from "../src/
 const BOOTSTRAP_ERROR_COPY: Record<BootstrapErrorCode, string> = {
   ADMIN_EXISTS: "An admin already exists. Change roles from /admin/users instead.",
   EMAIL_TAKEN: "A user with this email already exists. Use another email, or have an admin promote that account.",
-  PASSWORD_BREACHED: "This password appears in a known data breach. Choose a different one.",
+  PASSWORD_BREACHED: "This password is on a list of leaked passwords that attackers try first. Choose one you don't use anywhere else.",
 };
 
 async function prompt(question: string): Promise<string> {

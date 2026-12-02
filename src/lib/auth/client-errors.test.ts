@@ -22,7 +22,7 @@ describe("isBreachedPasswordError", () => {
   });
 
   it("has copy that names the cause", () => {
-    expect(BREACHED_PASSWORD_MESSAGE).toMatch(/data breach/);
+    expect(BREACHED_PASSWORD_MESSAGE).toMatch(/leaked passwords/);
   });
 });
 
