@@ -465,6 +465,10 @@ indexes live as raw SQL in the migrations.
   (k-anonymity: only a 5-character SHA-1 prefix leaves the server). A breached password
   is refused; if the service can't be reached the password is accepted and the outage
   is logged. The first admin's password gets the same check.
+- Every response carries security headers: a Content Security Policy that allows nothing
+  external, HSTS, frame denial, `nosniff`, a strict `Referrer-Policy` and a
+  `Permissions-Policy`. Only the production deployment may be indexed; staging is
+  `noindex` and behind Vercel Authentication.
 - Admin accounts get two-factor authentication before the production deployment
   (planned, own PR).
 - Vulnerability reports go through GitHub private vulnerability reporting (`SECURITY.md`).
@@ -537,7 +541,11 @@ In this order:
 5. **Staging deploy** on `*.vercel.app`, like PR previews (Vercel + Neon + Upstash + an
    email provider). The email provider stays in test mode (sends only to the account owner)
    until the domain is bought. Moving staging to `staging.<domain>` later is configuration
-   only (Vercel domain, DNS, app URL env vars, email domain verification).
+   only (Vercel domain, DNS, app URL env vars, email domain verification). Plan in
+   `docs/plans/staging-deploy.md`, runbook in `docs/deploy.md`: Vercel Hobby (`fra1`), Neon
+   Postgres 17 and Upstash in Frankfurt, Resend over SMTP; no PR previews; migrations in the
+   Vercel production build after `next build`; security headers and a CSP; staging behind
+   Vercel Authentication and `noindex`. Code done; provisioning and the smoke test follow.
 6. **Responsive and accessibility pass**, tested on real phones against staging. Moved up
    from the old milestone 6.
 7. **Notifications (email v1):** freeze approved or rejected; partner removed or left (tell
