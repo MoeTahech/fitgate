@@ -20,7 +20,7 @@ describe("safeRedirectPath", () => {
     ["//evil.example"],
     ["/\\evil.example"],
     ["\\\\evil.example"],
-    ["/%0d%0aSet-Cookie:x".replace("%0d%0a", "\r\n")],
+    ["/\r\nSet-Cookie:x"],
     ["javascript:alert(1)"],
     [`/${"a".repeat(3000)}`],
   ])("rejects %j", (input) => {
