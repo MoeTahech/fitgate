@@ -277,14 +277,17 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   the browser client (forms call it over HTTP so every attempt is rate limited),
   `session.ts` the guards, `schemas.ts` shared Zod schemas.
   `src/app/api/auth/[...all]/route.ts` mounts it. `breached-password.ts` wraps Better Auth's
-  `haveIBeenPwned` plugin (`breachedPasswordCheck()`, first in `plugins`, `nextCookies()` stays
-  last) for `BREACHED_PASSWORD_PATHS` (sign-up, reset, change password; a new path that sets a
-  password goes into that list). The plugin fails closed, so `withFailOpen` wraps its hash: a
-  breached password (error code `PASSWORD_COMPROMISED`) is refused, while an unreachable service,
-  an error without a code, or a timeout (`BREACH_CHECK_TIMEOUT_MS`) logs one line without
-  personal data and accepts the password; errors are sorted by code, never by message text.
-  `bootstrapAdmin` has no request context, which the plugin needs, so it hashes with
-  `hashPassword` from `better-auth/crypto` and checks `isBreachedPassword` itself.
+  `haveIBeenPwned` plugin (`breachedPasswordCheck().plugin`, first in `plugins` so it captures the
+  configured hasher, `nextCookies()` stays last) for `BREACHED_PASSWORD_PATHS` (sign-up, reset,
+  change password; a new path that sets a password goes into that list). The plugin fails closed,
+  so `withFailOpen` runs only its lookup (the plugin over a no-op hash) under the timeout, then
+  the configured hasher once: a breached password (error code `PASSWORD_COMPROMISED`) is refused,
+  while an unreachable service, an error without a code, or a timeout (`BREACH_CHECK_TIMEOUT_MS`)
+  logs one line without personal data and accepts the password; errors are sorted by code, never
+  by message text. `bootstrapAdmin` has no request context, which the plugin needs, so it checks
+  `isBreachedPassword` itself (after the ADMIN_EXISTS/EMAIL_TAKEN checks) and hashes with
+  `hashPasswordWithoutBreachCheck` from `server.ts` (the configured hasher; never import
+  `hashPassword` from `better-auth/crypto`).
 - `src/proxy.ts` only redirects signed-out visitors (cookie presence) on
   `/admin`, `/trainer`, `/account`. It is never an authorization decision.
 - Security: `SECURITY.md` (how to report), `docs/security.md` (threat model, OWASP Top 10

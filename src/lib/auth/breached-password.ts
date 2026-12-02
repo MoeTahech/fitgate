@@ -18,6 +18,7 @@ export type FailOpenOptions = {
 };
 
 type Hash = (password: string) => Promise<string>;
+type Check = (password: string) => Promise<unknown>;
 
 const PASSWORD_COMPROMISED_CODE = haveIBeenPwned().$ERROR_CODES.PASSWORD_COMPROMISED.code;
 const TIMED_OUT = Symbol("timed out");
@@ -68,28 +69,49 @@ async function runFailOpen<T>(
 }
 
 /**
- * Runs the breach-checking hash; when Have I Been Pwned can't be reached or doesn't answer within
- * `timeoutMs`, reports it and hashes without the check. A breached password and any other failure
- * are rethrown. Errors are told apart by the plugin's code and status, never by message text.
+ * Runs the breach check, then hashes once. Only the check is timed: when Have I Been Pwned can't
+ * be reached or doesn't answer within `timeoutMs`, it reports that and hashes anyway, and a late
+ * answer is ignored. A breached password and any other failure are rethrown without hashing.
+ * Errors are told apart by the plugin's code and status, never by message text.
  */
-export function withFailOpen(checkedHash: Hash, plainHash: Hash, options: FailOpenOptions = {}): Hash {
-  return (password) => runFailOpen(() => checkedHash(password), () => plainHash(password), options);
+export function withFailOpen(check: Check, hash: Hash, options: FailOpenOptions = {}): Hash {
+  return async (password) => {
+    await runFailOpen(
+      async () => {
+        await check(password);
+      },
+      async () => {},
+      options,
+    );
+    return hash(password);
+  };
 }
 
 /**
  * Better Auth's `haveIBeenPwned` plugin on `BREACHED_PASSWORD_PATHS`, failing open instead of
- * closed (see `withFailOpen`). Keeps the plugin's id and error codes.
+ * closed (see `withFailOpen`). Keeps the plugin's id and error codes. The plugin's own hash runs
+ * over a no-op inner hash, so it is only the path filter and the lookup; the configured hasher
+ * runs once afterwards. `hashWithoutCheck` is that configured hasher, usable once Better Auth has
+ * initialised (`await auth.$context`), for hashing outside a request.
  */
 export function breachedPasswordCheck() {
-  const plugin = haveIBeenPwned({ paths: [...BREACHED_PASSWORD_PATHS] });
-  return {
-    ...plugin,
-    init(ctx: Parameters<typeof plugin.init>[0]) {
-      const plainHash: Hash = ctx.password.hash;
-      const { password } = plugin.init(ctx).context;
-      return { context: { password: { ...password, hash: withFailOpen(password.hash, plainHash) } } };
+  const haveIBeenPwnedPlugin = haveIBeenPwned({ paths: [...BREACHED_PASSWORD_PATHS] });
+  let configuredHash: Hash | undefined;
+  const plugin = {
+    ...haveIBeenPwnedPlugin,
+    init(ctx: Parameters<typeof haveIBeenPwnedPlugin.init>[0]) {
+      const hash: Hash = ctx.password.hash;
+      configuredHash = hash;
+      const lookupOnly = { ...ctx, password: { ...ctx.password, hash: async () => "" } };
+      const check: Check = haveIBeenPwnedPlugin.init(lookupOnly).context.password.hash;
+      return { context: { password: { ...ctx.password, hash: withFailOpen(check, hash) } } };
     },
   };
+  const hashWithoutCheck: Hash = (password) => {
+    if (!configuredHash) return Promise.reject(new Error("Better Auth is not initialised yet"));
+    return configuredHash(password);
+  };
+  return { plugin, hashWithoutCheck };
 }
 
 /**

@@ -78,17 +78,21 @@ describe("bootstrapAdmin", () => {
     expect((await signIn(email, PASSWORD)).status).toBe(200);
   });
 
-  it("refuses once an active admin exists", async () => {
+  it("refuses once an active admin exists, before the breach lookup", async () => {
     await createUser({ role: "ADMIN" });
+    pwned.breached(PASSWORD);
     expect(await codeOf(bootstrapAdmin({ name: "Owner", email: "owner@example.test", password: PASSWORD }))).toBe(
       "ADMIN_EXISTS",
     );
+    expect(pwned.requests()).toEqual([]);
   });
 
-  it("refuses an email that is already registered", async () => {
+  it("refuses an email that is already registered, before the breach lookup", async () => {
     const member = await createUser();
+    pwned.breached(PASSWORD);
     expect(await codeOf(bootstrapAdmin({ name: "Owner", email: member.email, password: PASSWORD }))).toBe("EMAIL_TAKEN");
     expect(await db.user.count({ where: { role: "ADMIN" } })).toBe(0);
+    expect(pwned.requests()).toEqual([]);
   });
 
   it("creates only one admin when run concurrently", async () => {

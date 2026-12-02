@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIError } from "better-auth/api";
 import { haveIBeenPwned } from "better-auth/plugins/haveibeenpwned";
 import { pwned } from "../../../tests/support/outbound-fetch";
-import { BREACHED_PASSWORD_PATHS, isBreachedPassword, withFailOpen, type BreachCheckUnavailable } from "./breached-password";
+import {
+  BREACHED_PASSWORD_PATHS,
+  breachedPasswordCheck,
+  isBreachedPassword,
+  withFailOpen,
+  type BreachCheckUnavailable,
+} from "./breached-password";
 
 const PASSWORD = "correct horse battery";
 const { PASSWORD_COMPROMISED } = haveIBeenPwned().$ERROR_CODES;
@@ -15,12 +21,20 @@ function unreachable(): APIError {
   return new APIError("INTERNAL_SERVER_ERROR", { message: "Failed to check password. Please try again later." });
 }
 
-function setup(checked: (password: string) => Promise<string>, timeoutMs?: number) {
-  const checkedHash = vi.fn(checked);
-  const plainHash = vi.fn(async (password: string) => `plain:${password}`);
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function setup(
+  checked: (password: string) => Promise<unknown>,
+  timeoutMs?: number,
+  hashed: (password: string) => Promise<string> = async (password) => `plain:${password}`,
+) {
+  const check = vi.fn(checked);
+  const plainHash = vi.fn(hashed);
   const onUnavailable = vi.fn<(reason: BreachCheckUnavailable) => void>();
-  const hash = withFailOpen(checkedHash, plainHash, { timeoutMs, onUnavailable });
-  return { hash, checkedHash, plainHash, onUnavailable };
+  const hash = withFailOpen(check, plainHash, { timeoutMs, onUnavailable });
+  return { hash, check, plainHash, onUnavailable };
 }
 
 afterEach(() => {
@@ -28,11 +42,25 @@ afterEach(() => {
 });
 
 describe("withFailOpen", () => {
-  it("returns the checked hash for a clean password", async () => {
-    const { hash, checkedHash, plainHash, onUnavailable } = setup(async (password) => `checked:${password}`);
-    await expect(hash(PASSWORD)).resolves.toBe(`checked:${PASSWORD}`);
-    expect(checkedHash).toHaveBeenCalledExactlyOnceWith(PASSWORD);
-    expect(plainHash).not.toHaveBeenCalled();
+  it("checks, then hashes once for a clean password", async () => {
+    const { hash, check, plainHash, onUnavailable } = setup(async () => "");
+    await expect(hash(PASSWORD)).resolves.toBe(`plain:${PASSWORD}`);
+    expect(check).toHaveBeenCalledExactlyOnceWith(PASSWORD);
+    expect(plainHash).toHaveBeenCalledExactlyOnceWith(PASSWORD);
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
+  it("times only the check: a clean answer just inside the timeout, then a slow hash, is no timeout", async () => {
+    const { hash, plainHash, onUnavailable } = setup(
+      () => delay(30),
+      50,
+      async (password) => {
+        await delay(60);
+        return `plain:${password}`;
+      },
+    );
+    await expect(hash(PASSWORD)).resolves.toBe(`plain:${PASSWORD}`);
+    expect(plainHash).toHaveBeenCalledExactlyOnceWith(PASSWORD);
     expect(onUnavailable).not.toHaveBeenCalled();
   });
 
@@ -88,8 +116,39 @@ describe("withFailOpen", () => {
     );
     await expect(hash(PASSWORD)).resolves.toBe(`plain:${PASSWORD}`);
     fail(unreachable());
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await delay(0);
     expect(onUnavailable).toHaveBeenCalledExactlyOnceWith("timeout");
+  });
+
+  it("hashes only once when a clean answer arrives after the timeout", async () => {
+    let answer: () => void = () => {};
+    const { hash, plainHash } = setup(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+      20,
+    );
+    await expect(hash(PASSWORD)).resolves.toBe(`plain:${PASSWORD}`);
+    answer();
+    await delay(0);
+    expect(plainHash).toHaveBeenCalledOnce();
+  });
+});
+
+describe("breachedPasswordCheck", () => {
+  type InitContext = Parameters<ReturnType<typeof breachedPasswordCheck>["plugin"]["init"]>[0];
+
+  it("hashes outside a request with Better Auth's configured hasher", async () => {
+    const configuredHash = vi.fn(async (password: string) => `custom:${password}`);
+    const { plugin, hashWithoutCheck } = breachedPasswordCheck();
+    await expect(hashWithoutCheck(PASSWORD)).rejects.toThrow("not initialised");
+
+    plugin.init({ password: { hash: configuredHash } } as unknown as InitContext);
+
+    await expect(hashWithoutCheck(PASSWORD)).resolves.toBe(`custom:${PASSWORD}`);
+    expect(configuredHash).toHaveBeenCalledExactlyOnceWith(PASSWORD);
+    expect(pwned.requests()).toEqual([]);
   });
 });
 
