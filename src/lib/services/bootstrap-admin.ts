@@ -3,16 +3,23 @@ import { randomUUID } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
 import { signUpSchema } from "@/lib/auth/schemas";
+import { isBreachedPassword } from "@/lib/auth/breached-password";
 import { auth } from "@/lib/auth/server";
 import { db } from "@/lib/db";
 
-export type BootstrapErrorCode = "ADMIN_EXISTS" | "EMAIL_TAKEN";
+export type BootstrapErrorCode = "ADMIN_EXISTS" | "EMAIL_TAKEN" | "PASSWORD_BREACHED";
+
+const BOOTSTRAP_ERROR_MESSAGES: Record<BootstrapErrorCode, string> = {
+  ADMIN_EXISTS: "An admin already exists",
+  EMAIL_TAKEN: "A user with this email already exists",
+  PASSWORD_BREACHED: "This password appears in a known data breach",
+};
 
 export class BootstrapError extends Error {
   readonly code: BootstrapErrorCode;
 
   constructor(code: BootstrapErrorCode) {
-    super(code === "ADMIN_EXISTS" ? "An admin already exists" : "A user with this email already exists");
+    super(BOOTSTRAP_ERROR_MESSAGES[code]);
     this.name = "BootstrapError";
     this.code = code;
   }
@@ -25,7 +32,9 @@ export class BootstrapError extends Error {
 export async function bootstrapAdmin(input: z.input<typeof signUpSchema>): Promise<{ userId: string; email: string }> {
   const { name, email, password } = signUpSchema.parse(input);
   const context = await auth.$context;
-  // Better Auth's default hasher; `context.password.hash` runs the breach check, which needs a request.
+  // `context.password.hash` runs the plugin's breach check, which needs a request: check here instead.
+  if (await isBreachedPassword(password)) throw new BootstrapError("PASSWORD_BREACHED");
+  // Better Auth's default hasher.
   const passwordHash = await hashPassword(password);
   const userId = context.generateId({ model: "user" }) || randomUUID();
   const accountId = context.generateId({ model: "account" }) || randomUUID();

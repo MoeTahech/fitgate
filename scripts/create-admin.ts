@@ -10,7 +10,13 @@ import { createInterface } from "node:readline/promises";
 import { z } from "zod";
 import { fieldErrors, signUpSchema } from "../src/lib/auth/schemas";
 import { db } from "../src/lib/db";
-import { bootstrapAdmin, BootstrapError } from "../src/lib/services/bootstrap-admin";
+import { bootstrapAdmin, BootstrapError, type BootstrapErrorCode } from "../src/lib/services/bootstrap-admin";
+
+const BOOTSTRAP_ERROR_COPY: Record<BootstrapErrorCode, string> = {
+  ADMIN_EXISTS: "An admin already exists. Change roles from /admin/users instead.",
+  EMAIL_TAKEN: "A user with this email already exists. Use another email, or have an admin promote that account.",
+  PASSWORD_BREACHED: "This password appears in a known data breach. Choose a different one.",
+};
 
 async function prompt(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -84,11 +90,7 @@ async function main() {
     console.info(`Admin account created for ${email}. Sign in at /sign-in.`);
   } catch (error) {
     if (error instanceof BootstrapError) {
-      console.error(
-        error.code === "ADMIN_EXISTS"
-          ? "An admin already exists. Change roles from /admin/users instead."
-          : "A user with this email already exists. Use another email, or have an admin promote that account.",
-      );
+      console.error(BOOTSTRAP_ERROR_COPY[error.code]);
       process.exitCode = 1;
       return;
     }
