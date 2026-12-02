@@ -282,7 +282,7 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   change password; a new path that sets a password goes into that list). The plugin fails closed,
   so `withFailOpen` runs only its lookup (the plugin over a no-op hash) under the timeout, then
   the configured hasher once: a breached password (error code `PASSWORD_COMPROMISED`) is refused,
-  while an unreachable service, an error without a code, or a timeout (`BREACH_CHECK_TIMEOUT_MS`)
+  while an unreachable service (its 500 without a code) or a timeout (`BREACH_CHECK_TIMEOUT_MS`)
   logs one line without personal data and accepts the password; errors are sorted by code, never
   by message text. `bootstrapAdmin` has no request context, which the plugin needs, so it checks
   `isBreachedPassword` itself (after the ADMIN_EXISTS/EMAIL_TAKEN checks) and hashes with

@@ -109,6 +109,12 @@ describe("pwned fake", () => {
     await expect(pending).rejects.toThrow("aborted by test");
   });
 
+  it("rejects at once when the signal is already aborted", async () => {
+    pwned.unavailable("hang");
+    const signal = AbortSignal.abort(new Error("aborted before the request"));
+    await expect(fetch(rangeUrl("any password").url, { signal })).rejects.toThrow("aborted before the request");
+  });
+
   it("returns 404 for anything but a range request", async () => {
     expect((await fetch("https://api.pwnedpasswords.com/range/xyz")).status).toBe(404);
     expect(pwned.requests()).toEqual([]);

@@ -8,6 +8,7 @@
  */
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
+import { BREACHED_PASSWORD_MESSAGE } from "../src/lib/auth/client-errors";
 import { fieldErrors, signUpSchema } from "../src/lib/auth/schemas";
 import { db } from "../src/lib/db";
 import { bootstrapAdmin, BootstrapError, type BootstrapErrorCode } from "../src/lib/services/bootstrap-admin";
@@ -15,7 +16,7 @@ import { bootstrapAdmin, BootstrapError, type BootstrapErrorCode } from "../src/
 const BOOTSTRAP_ERROR_COPY: Record<BootstrapErrorCode, string> = {
   ADMIN_EXISTS: "An admin already exists. Change roles from /admin/users instead.",
   EMAIL_TAKEN: "A user with this email already exists. Use another email, or have an admin promote that account.",
-  PASSWORD_BREACHED: "This password is on a list of leaked passwords that attackers try first. Choose one you don't use anywhere else.",
+  PASSWORD_BREACHED: BREACHED_PASSWORD_MESSAGE,
 };
 
 async function prompt(question: string): Promise<string> {

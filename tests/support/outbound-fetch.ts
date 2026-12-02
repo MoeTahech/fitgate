@@ -32,6 +32,7 @@ function addEntry(password: string, count: string): void {
 }
 
 function waitForAbort(signal: AbortSignal | null | undefined): Promise<never> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   return new Promise((_resolve, reject) => {
     signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
