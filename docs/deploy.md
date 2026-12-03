@@ -42,14 +42,34 @@ Last done: _not yet_ (fill in the date after the first deploy).
    console; nothing lands in the SQL editor's history):
 
    ```powershell
-   docker run --rm -it postgres:17 psql "host=<direct host> dbname=fitgate user=neondb_owner sslmode=require"
+   docker run --rm -it postgres:17 psql "host=<direct host> dbname=fitgate user=neondb_owner sslmode=require channel_binding=require"
    ```
 5. Create the app role. It is created in SQL, not in the console, because console roles join
-   `neon_superuser` (decision 2). At `\password`, paste the hex password twice.
+   `neon_superuser` (decision 2). Don't use psql's `\password`: it hashes the password on the
+   client, and Neon refuses hashed passwords because it checks each password's entropy, so the
+   password must arrive in plain text. `\prompt` reads it into a psql variable instead (not into
+   the psql history; the `--rm` container is removed on exit anyway). Paste the three blocks one
+   at a time: a pasted block would feed its next line to `\prompt` as the password.
+
+   First block; at the prompt, paste the hex password (it is shown on screen) and press Enter:
 
    ```sql
+   \set ON_ERROR_STOP on
    CREATE ROLE fitgate_app LOGIN;
-   \password fitgate_app
+   \prompt 'fitgate_app password: ' pw
+   ```
+
+   Second block. It must print `ALTER ROLE` and nothing else; on an error, fix it and run this
+   block again before going on:
+
+   ```sql
+   ALTER ROLE fitgate_app PASSWORD :'pw';
+   \unset pw
+   ```
+
+   Third block, the grants:
+
+   ```sql
    GRANT CONNECT ON DATABASE fitgate TO fitgate_app;
    GRANT USAGE ON SCHEMA public TO fitgate_app;
    ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
@@ -64,8 +84,11 @@ Last done: _not yet_ (fill in the date after the first deploy).
 6. Test the app role through the **pooled** host. It must print `fitgate_app`:
 
    ```powershell
-   docker run --rm -it postgres:17 psql "host=<pooled host> dbname=fitgate user=fitgate_app sslmode=require" -c "SELECT current_user"
+   docker run --rm -it postgres:17 psql "host=<pooled host> dbname=fitgate user=fitgate_app sslmode=require channel_binding=require" -c "SELECT current_user"
    ```
+
+   A password authentication error here means the `ALTER ROLE` in step 5 didn't apply: connect as
+   the owner again and rerun the first block's `\prompt` line and the second block.
 
 ## 3. Upstash (Redis)
 
@@ -84,10 +107,14 @@ to it and pick region `eu-west-1`.
 1. Install the Vercel GitHub app for `MoeTahech/racklane` only (not all repositories).
 2. Import the repository as project `racklane`. Framework Next.js. Leave Build Command and
    Ignored Build Step on their defaults: `vercel.json` sets both (`npm run build:vercel`, and
-   skipping every non-production build). Production Branch: `main`.
-3. Before the first deploy, add the environment variables below. Set every one for
-   **Production only**; leave Preview and Development empty. Mark every secret **Sensitive**.
-4. Settings to check after the import:
+   skipping every non-production build). Production Branch: `main`. Add **no** environment
+   variables on the import screen: variables entered there are not limited to Production, so
+   the owner `DIRECT_URL` and every secret would also land in Preview and Development. Deploy
+   starts the first production build right away; it fails at
+   `[vercel-build] DIRECT_URL is not set` before `next build`, so nothing migrates.
+3. Settings → Environment Variables: add the variables below, each with only **Production**
+   ticked (untick Preview and Development). Mark every secret **Sensitive**.
+4. Settings to check before the next deploy:
    - Build and Deployment → Node.js Version shows 24.x (from `engines.node`).
    - Environment Variables → "Automatically expose System Environment Variables" is on
      (`VERCEL`, `VERCEL_ENV` are needed by the build script and `env.ts`).
@@ -96,6 +123,9 @@ to it and pick region `eu-west-1`.
    - Vercel Toolbar: off for Production.
    - Notifications: failed deployments on.
    - Git → Fork Protection stays on.
+5. Deployments → the failed `main` deployment from step 2 → Redeploy. It is the current `main`
+   commit, so its migrations folder is current (unlike an old commit, section 9). This build
+   reads the variables and migrates (section 6, step 4).
 
 ### Environment variables (Production only)
 
@@ -123,11 +153,13 @@ Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-
 ## 6. First deploy, in this order
 
 1. Neon role, grants and the pooled connection test (section 2).
-2. Environment variables (section 5).
-3. Deploy: the import starts it, or push/merge to `main`. The build log shows
+2. Import without variables (section 5, step 2). The first build fails at
+   `DIRECT_URL is not set`; nothing migrates.
+3. Environment variables, Production only, and the settings check (section 5, steps 3 and 4).
+4. Redeploy that `main` deployment (section 5, step 5). The build log shows
    `[vercel-build] npm run build`, then `[vercel-build] npm run db:deploy` and
    "All migrations have been successfully applied."
-4. As the owner (psql as in section 2, step 4), lock down the audit log and the migrations table
+5. As the owner (psql as in section 2, step 4), lock down the audit log and the migrations table
    for the app role:
 
    ```sql
@@ -136,7 +168,7 @@ Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-
    ```
 
    Run these again after any later migration that drops and recreates either table.
-5. Seed and first admin from your machine (decision 7). This reads the app role's pooled URL
+6. Seed and first admin from your machine (decision 7). This reads the app role's pooled URL
    without echoing it or saving it in the history, refuses anything that isn't a Neon URL (an
    empty value would fall back to `.env` and seed your local database), and always removes it:
 
@@ -162,7 +194,7 @@ Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-
 
    Use an alias for the admin's email if the probe in section 7 shows plus-addresses don't
    arrive; the admin is created verified and needs no email.
-6. Sign in at `https://<project>.vercel.app` (Vercel asks you to sign in to Vercel first).
+7. Sign in at `https://<project>.vercel.app` (Vercel asks you to sign in to Vercel first).
 
 ### Origins
 
@@ -190,8 +222,11 @@ Record results and the date in the follow-up PR (plan step 5).
 - [ ] A Day Pass is refused after closing (after 23:00 Mon–Sat or 20:00 Sun, Beirut time).
 - [ ] Rate limit: 6 wrong passwords for one email → 429 with `Retry-After`. The Upstash data
       browser shows only hashed keys.
-- [ ] Spoofed IP is ignored. A sign-in POST with a fake `x-forwarded-for` is still limited by
-      your real IP (bypass secret read without echoing it):
+- [ ] The sign-in limiter is keyed on the real client IP. Vercel's edge overwrites a
+      client-sent `x-forwarded-for`, so the fake values below never reach the app and this can't
+      show whether a spoofed header would be trusted. The protection against that is `env.ts`:
+      on Vercel, production forces `x-vercel-forwarded-for` and refuses
+      `CLIENT_IP_HEADER=x-forwarded-for`. Bypass secret read without echoing it:
 
       ```powershell
       $secure = Read-Host "Protection bypass secret" -AsSecureString
@@ -207,9 +242,9 @@ Record results and the date in the follow-up PR (plan step 5).
       } finally { Remove-Variable bypass }
       ```
 
-      The sign-in limit is 5 per IP and email in 15 minutes, so the 6th response is `429`
-      although every request claimed a different IP. If all six are `401`, the spoofed header
-      was trusted: stop and investigate.
+      The sign-in limit is 5 per IP and email in 15 minutes, so the 6th response is `429`. If
+      all six are `401`, the limiter isn't working (for example no client IP was resolved): stop
+      and investigate.
 - [ ] Headers (same `$bypass` pattern): `curl.exe -sI -H "x-vercel-protection-bypass: $bypass"
       https://<project>.vercel.app/sign-in` shows `Content-Security-Policy`,
       `Strict-Transport-Security: max-age=63072000; includeSubDomains`, `X-Frame-Options: DENY`,
@@ -221,7 +256,8 @@ Record results and the date in the follow-up PR (plan step 5).
       links.
 - [ ] Couples flow: an alias owner gets a membership by manual payment, invites your real
       address, which receives the link and accepts.
-- [ ] A push to a non-`main` branch creates no running deployment (the build is skipped).
+- [ ] A push to a non-`main` branch creates no running deployment: Vercel lists it as skipped or
+      canceled (`ignoreCommand`), with no build.
 - [ ] Neon → Monitoring: connection count stays low (no pool leak).
 
 ## 8. Backups
@@ -237,8 +273,11 @@ Neon Free restores to any point in the last 6 hours. Enough for staging; product
 3. Delete the branch.
 
 **Real restore:** Neon → Restore → restore the `main` branch to a point in time. Neon keeps the
-pre-restore state as a backup branch. The restored `_prisma_migrations` is older too, so the next
-deploy re-applies newer migrations. Run the `REVOKE`s from section 6 again afterwards.
+pre-restore state as a backup branch. The restored `_prisma_migrations` is older too, and the live
+deployment now runs current code against the older schema. Right away, redeploy the current
+`main` commit (Vercel → Deployments → the current production deployment → Redeploy): its
+migrations folder is current, so it re-applies the newer migrations. Once that deployment is
+live, run the `REVOKE`s from section 6 again.
 
 ## 9. Rollback and failed migrations
 

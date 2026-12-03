@@ -42,8 +42,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `docs/deploy.md` (plan in `docs/plans/staging-deploy.md`).
 - Email via nodemailer: Mailpit locally (`EMAIL_TRANSPORT=smtp`) or `console`; Resend SMTP
   on Vercel (`SMTP_USER`/`SMTP_PASSWORD`, both or neither; required in production unless
-  `SMTP_HOST` is loopback, so CI and local builds use Mailpit without them). Port 465 is
-  implicit TLS; any other port to a non-loopback host requires STARTTLS. The sender is `{ name: APP_NAME, address:
+  `SMTP_HOST` is loopback, so CI and local builds use Mailpit without them). Ports 465 and
+  2465 are implicit TLS; any other port to a non-loopback host requires STARTTLS. The sender is `{ name: APP_NAME, address:
   env.EMAIL_FROM_ADDRESS }` (a bare address, `z.email()`), passed to nodemailer as an address
   object; never put a display name in env.
 - UI: shadcn/ui (`base-nova` style, `components.json`) on Base UI (`@base-ui/react`),
@@ -118,8 +118,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE IF EXISTS fitgate_scratch"`.
 
 ## Testing
-- Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`;
-  shared setup and helpers live in `tests/`.
+- Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`
+  and `scripts/**/*.test.ts` (e.g. `scripts/vercel-build.test.ts`); shared setup and helpers live
+  in `tests/`.
 - Component tests (`.test.tsx`, Node environment, no DOM) render with `renderMarkup` from
   `tests/support/markup.ts` (`renderToStaticMarkup` + a small parser) and assert structure and
   attributes with `find`/`findAll`/`byTag`/`byAttr`/`textOf`/`classesOf`. Behaviour that needs

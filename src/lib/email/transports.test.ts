@@ -25,6 +25,10 @@ describe("smtpTransport options", () => {
     expect(options).toMatchObject({ host: "smtp.example.test", port: 465, secure: true, requireTLS: false });
   });
 
+  it("uses implicit TLS on 2465 without requireTLS", () => {
+    expect(optionsFor({ host: "smtp.example.test", port: 2465 })).toMatchObject({ secure: true, requireTLS: false });
+  });
+
   it("requires STARTTLS on 587 to a remote host", () => {
     expect(optionsFor({ host: "smtp.example.test", port: 587 })).toMatchObject({ secure: false, requireTLS: true });
   });

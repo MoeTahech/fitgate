@@ -9,12 +9,15 @@ export type SmtpOptions = {
   auth?: { user: string; pass: string };
 };
 
+const IMPLICIT_TLS_PORTS = new Set([465, 2465]);
+
 /**
- * Port 465 is implicit TLS. On any other port a non-loopback server must offer STARTTLS
- * (`requireTLS`), so a stripped STARTTLS fails instead of sending credentials in clear text.
+ * Ports 465 and 2465 (Resend's alternative) are implicit TLS. On any other port a non-loopback
+ * server must offer STARTTLS (`requireTLS`), so a stripped STARTTLS fails instead of sending
+ * credentials in clear text.
  */
 export function smtpTransport({ host, port, auth }: SmtpOptions): EmailTransport {
-  const secure = port === 465;
+  const secure = IMPLICIT_TLS_PORTS.has(port);
   const transporter = createTransport({
     host,
     port,

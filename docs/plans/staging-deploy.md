@@ -105,8 +105,10 @@ No new dependencies. No migration.
    - Vercel GitHub app: installed for `MoeTahech/racklane` only. All secret env vars are marked
      Sensitive in Vercel.
 
-3. **PR previews: option (a), none.** `vercel.json` sets `git.deploymentEnabled` to deploy only
-   `main`. Two layers back it up, so a PR that edits `vercel.json` still can't get a running
+3. **PR previews: option (a), none.** `vercel.json` sets `ignoreCommand` to
+   `[ "$VERCEL_ENV" != "production" ]`, so only Production builds (`main`) run. A push to any
+   other branch still creates a Vercel deployment entry, which is listed as skipped or canceled
+   with no build. Two layers back it up, so a PR that edits `vercel.json` still can't get a running
    preview: (1) the Preview environment has no env vars at all, so `env.ts` fails any preview
    build; (2) the build script refuses any `VERCEL_ENV` other than `production` (decision 5). CI's
    `next build` stays the build check. Weighed: (b) a Neon branch per PR through the Neon
@@ -202,7 +204,8 @@ No new dependencies. No migration.
 9. **SMTP auth and TLS in code.** `env.ts`, smtp branch: optional `SMTP_USER` and `SMTP_PASSWORD`
    (`min(1)`), refused unless both or neither are set. In production, both are required unless
    `SMTP_HOST` is loopback, so CI's and the local build keep working against Mailpit.
-   `transports.ts` takes `{ host, port, auth? }` and sets `secure: port === 465`,
+   `transports.ts` takes `{ host, port, auth? }` and sets `secure` on 465 and 2465 (Resend's
+   implicit-TLS fallback),
    `requireTLS: !secure && !loopback`, so STARTTLS is mandatory on 587 to any real server and a
    downgrade fails. It passes `auth` only when it is set. Nodemailer's logger stays off, and
    `describeFailure` logs no credentials. `.env.example` documents the variables, which local
@@ -376,11 +379,12 @@ By hand:
 ### Step 3: Vercel config and build script (`feat: vercel build with production-only migrations`) — suits Sonnet
 
 - New `vercel.json`: `$schema`, `buildCommand: "npm run build:vercel"`, `regions: ["fra1"]`, and
-  `git.deploymentEnabled` allowing only `main`. Confirm the branch-pattern syntax against the Vercel
-  git-configuration docs (`"*"` vs `"**"` for branches containing `/`); the build-script refusal is
-  the backstop either way.
-- New `scripts/vercel-build.ts`: an exported pure `buildPlan(env)` returns the commands or throws
-  (decision 5), plus a small runner (`spawnSync`, `stdio: "inherit"`, exit with the child's code).
+  `ignoreCommand: "[ \"$VERCEL_ENV\" != \"production\" ]"` (exit 0 skips the build). It keys on the
+  Vercel environment, so no branch-pattern syntax is involved; the build-script refusal is the
+  backstop either way.
+- New `scripts/vercel-build-plan.ts`: an exported pure `buildPlan(env)` returns the commands or
+  throws (decision 5). New `scripts/vercel-build.ts`: a small runner over it (`spawnSync`,
+  `stdio: "inherit"`, exit with the child's code).
 - `package.json`: `"build:vercel": "tsx scripts/vercel-build.ts"`.
 - `CLAUDE.md` and `.claude/skills/migration/SKILL.md`: the expand/contract rule (decision 6). The
   skill also gets: "a migration that recreates `audit_logs` or `_prisma_migrations` needs the
@@ -468,7 +472,31 @@ The Known gaps rows that this step closes are marked in `docs/security.md`.
   `npm run build:vercel` refuses to run locally (no `VERCEL`).
 - Step 5, on staging: the smoke-test checklist passes; the first deploy's build log shows
   `next build`, then "All migrations have been successfully applied"; a PR branch push creates no
-  Vercel deployment.
+  running Vercel deployment (it is listed as skipped or canceled, with no build).
+
+## Deviations from the plan
+
+Recorded after steps 1–4 and their review:
+
+- **`ignoreCommand` instead of `git.deploymentEnabled`** (decision 3, step 3). Same outcome (only
+  `main` builds), keyed on `VERCEL_ENV` rather than branch patterns. Cost: every non-`main` push
+  shows a skipped or canceled deployment and a Vercel status on the PR, and briefly takes Hobby's
+  single build slot while the repository is cloned.
+- **Zod `jitless` in `src/instrumentation-client.ts`** (decision 12). Zod probes `Function("")` on
+  its first object parse; without `'unsafe-eval'` the browser reports that as a CSP violation
+  before Zod falls back. `z.config({ jitless: true })` in the browser skips the probe; server-side
+  Zod is unchanged.
+- **`src/lib/loopback.ts` (`isLoopbackHost`)** instead of exporting `LOOPBACK_HOSTS` from `env.ts`
+  (step 1). `transports.ts` would otherwise import `env.ts` and validate the environment on import,
+  including in the transport tests. It also accepts the bare `::1` that config files use.
+- **`buildPlan` in `scripts/vercel-build-plan.ts`** (step 3), imported by the runner
+  `scripts/vercel-build.ts`, so tests import the pure plan without the runner's `process.exit`.
+- **SMTP port 2465 is implicit TLS too** (decision 9), so the Resend fallback port works.
+- **Runbook corrections** (step 4): the app role's password is set with `\prompt` and
+  `ALTER ROLE fitgate_app PASSWORD :'pw'`, not `\password` (decision 2), because Neon refuses
+  client-hashed passwords; the Vercel project is imported with no variables (the first build stops
+  at `DIRECT_URL is not set`), the variables are added Production-only in Settings, and that `main`
+  deployment is redeployed; psql connections add `channel_binding=require`.
 
 ## Out of scope
 

@@ -538,7 +538,7 @@ In this order:
    Done (plan in `docs/plans/deploy-tradeoffs.md`). Audit on 2026-12-01: 4 advisories, none in
    the production runtime; `cross-spawn` is fixed by lockfile in `chore/audit-fix`, `effect`
    waits for a Prisma release.
-5. **Staging deploy** on `*.vercel.app`, like PR previews (Vercel + Neon + Upstash + an
+5. **Staging deploy** on `*.vercel.app` (Vercel + Neon + Upstash + an
    email provider). The email provider stays in test mode (sends only to the account owner)
    until the domain is bought. Moving staging to `staging.<domain>` later is configuration
    only (Vercel domain, DNS, app URL env vars, email domain verification). Plan in
