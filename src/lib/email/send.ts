@@ -48,7 +48,14 @@ function getDefaultSender() {
   if (!defaultSender) {
     const transport =
       env.EMAIL_TRANSPORT === "smtp"
-        ? smtpTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT })
+        ? smtpTransport({
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            auth:
+              env.SMTP_USER !== undefined && env.SMTP_PASSWORD !== undefined
+                ? { user: env.SMTP_USER, pass: env.SMTP_PASSWORD }
+                : undefined,
+          })
         : consoleTransport();
     defaultSender = createEmailSender(transport, { name: APP_NAME, address: env.EMAIL_FROM_ADDRESS });
   }

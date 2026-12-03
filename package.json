@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:vercel": "tsx scripts/vercel-build.ts",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

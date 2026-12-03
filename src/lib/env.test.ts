@@ -61,6 +61,52 @@ describe("parseEnv", () => {
     expect(() => parseEnv(omit(valid, "SMTP_HOST"))).toThrow(/SMTP_HOST/);
   });
 
+  describe("SMTP credentials", () => {
+    const production = { ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "https://fitgate.app", CLIENT_IP_HEADER: "x-forwarded-for" };
+    const remote = { SMTP_HOST: "smtp.example.test", SMTP_PORT: "465" };
+    const credentials = { SMTP_USER: "resend", SMTP_PASSWORD: "re_test_key" };
+
+    it("refuses only one of SMTP_USER and SMTP_PASSWORD", () => {
+      expect(() => parseEnv({ ...valid, SMTP_USER: "resend" })).toThrow(/SMTP_PASSWORD/);
+      expect(() => parseEnv({ ...valid, SMTP_PASSWORD: "re_test_key" })).toThrow(/SMTP_USER/);
+    });
+
+    it("accepts both", () => {
+      const env = parseEnv({ ...valid, ...remote, ...credentials });
+      expect(env.EMAIL_TRANSPORT === "smtp" && [env.SMTP_USER, env.SMTP_PASSWORD]).toEqual(["resend", "re_test_key"]);
+    });
+
+    it("refuses empty values", () => {
+      expect(() => parseEnv({ ...valid, SMTP_USER: "", SMTP_PASSWORD: "" })).toThrow(/SMTP_USER/);
+    });
+
+    it("requires credentials in production for a non-loopback host", () => {
+      expect(() => parseEnv({ ...production, ...remote })).toThrow(/SMTP_USER/);
+      expect(parseEnv({ ...production, ...remote, ...credentials }).NODE_ENV).toBe("production");
+    });
+
+    it("allows a loopback host without credentials in production (the CI build)", () => {
+      for (const host of ["localhost", "127.0.0.1", "::1"]) {
+        expect(parseEnv({ ...production, SMTP_HOST: host }).NODE_ENV).toBe("production");
+      }
+    });
+
+    it("allows a non-loopback host without credentials outside production", () => {
+      expect(parseEnv({ ...valid, ...remote }).NODE_ENV).toBe("development");
+    });
+
+    it("does not echo the password in errors", () => {
+      let message = "";
+      try {
+        parseEnv({ ...production, ...remote, SMTP_PASSWORD: "re_secret_value" });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toContain("SMTP_USER");
+      expect(message).not.toContain("re_secret_value");
+    });
+  });
+
   it("rejects the console transport and plain http in production", () => {
     expect(() => parseEnv({ ...valid, NODE_ENV: "production", BETTER_AUTH_URL: "https://fitgate.app", EMAIL_TRANSPORT: "console" })).toThrow(
       /EMAIL_TRANSPORT/,

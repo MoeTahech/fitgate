@@ -37,8 +37,13 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Redis via `@upstash/redis` (prod: Upstash; local: `redis` + `srh` REST proxy
   in compose). Rate limiter is our own Lua script, not `@upstash/ratelimit`
   (its scripts use an Upstash-only flag that local Redis rejects).
-- Email via nodemailer: Mailpit locally (`EMAIL_TRANSPORT=smtp`) or `console`;
-  production provider not chosen yet. The sender is `{ name: APP_NAME, address:
+- Hosting (staging): Vercel Hobby, functions in `fra1`; Neon Postgres 17 and Upstash in AWS
+  `eu-central-1`; Resend over SMTP in test mode. Setup, smoke test, backups and rollback:
+  `docs/deploy.md` (plan in `docs/plans/staging-deploy.md`).
+- Email via nodemailer: Mailpit locally (`EMAIL_TRANSPORT=smtp`) or `console`; Resend SMTP
+  on Vercel (`SMTP_USER`/`SMTP_PASSWORD`, both or neither; required in production unless
+  `SMTP_HOST` is loopback, so CI and local builds use Mailpit without them). Ports 465 and
+  2465 are implicit TLS; any other port to a non-loopback host requires STARTTLS. The sender is `{ name: APP_NAME, address:
   env.EMAIL_FROM_ADDRESS }` (a bare address, `z.email()`), passed to nodemailer as an address
   object; never put a display name in env.
 - UI: shadcn/ui (`base-nova` style, `components.json`) on Base UI (`@base-ui/react`),
@@ -54,6 +59,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 
 ## Commands
 - `npm run dev` / `npm run build` / `npm run start`
+- `npm run build:vercel` is Vercel's build command (`vercel.json`): `next build`, then
+  `prisma migrate deploy` against `DIRECT_URL`. It refuses to run unless `VERCEL=1` and
+  `VERCEL_ENV=production`, and refuses a pooled `DIRECT_URL`; never run it locally.
 - `npm run lint` (ESLint 9 flat config in `eslint.config.mjs`)
 - `npx shadcn@4.23.0 add <item>` add a UI primitive to `src/components/ui/`; then switch
   its `cn` import to `@/lib/utils` and adjust it to our tokens.
@@ -110,8 +118,9 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   `docker compose exec postgres psql -U <user> -d <POSTGRES_DB> -c "DROP DATABASE IF EXISTS fitgate_scratch"`.
 
 ## Testing
-- Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`;
-  shared setup and helpers live in `tests/`.
+- Vitest, config in `vitest.config.mts`. Tests are colocated as `src/**/*.test.ts(x)`
+  and `scripts/**/*.test.ts` (e.g. `scripts/vercel-build.test.ts`); shared setup and helpers live
+  in `tests/`.
 - Component tests (`.test.tsx`, Node environment, no DOM) render with `renderMarkup` from
   `tests/support/markup.ts` (`renderToStaticMarkup` + a small parser) and assert structure and
   attributes with `find`/`findAll`/`byTag`/`byAttr`/`textOf`/`classesOf`. Behaviour that needs
@@ -159,6 +168,14 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 ## Architecture
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`; consult
   the bundled docs before writing data fetching or caching code.
+- Security headers: `src/lib/security-headers.ts` (pure, imported relatively by `next.config.ts`,
+  which loads in plain Node: no `server-only`, `env.ts` or `@/` imports there) builds the
+  `headers()` rules: a static CSP (no nonces: they would make every page dynamic; `script-src`
+  has `'unsafe-inline'`, plus `'unsafe-eval'` only in `next dev`), HSTS without preload,
+  `X-Frame-Options`, `nosniff`, `Referrer-Policy` (`no-referrer` on invite and reset pages),
+  `Permissions-Policy`, and `X-Robots-Tag: noindex` unless `ALLOW_INDEXING=true`. A new external
+  origin (scripts, images, `fetch` from the browser) needs a CSP change. `src/instrumentation-client.ts`
+  sets Zod `jitless` so its `Function("")` probe doesn't trip the CSP in production.
 - Tailwind v4 runs through a Turbopack rule; imported via `@import "tailwindcss"`
   in `src/app/globals.css`.
 - Path alias: `@/*` -> `src/*`.
@@ -270,6 +287,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   All timestamps are `timestamptz`.
 - Env: read server config only via `env` from `src/lib/env.ts` (Zod-validated;
   `src/instrumentation.ts` validates at startup). Add new vars there and to `.env.example`.
+  One exception: `ALLOW_INDEXING` is read at build time in `next.config.ts` (strict
+  `true`/`false`/unset; only the future production project sets `true`).
   Never set `BETTER_AUTH_TRUSTED_ORIGINS`: Better Auth reads it directly from the environment,
   bypassing `env.ts`, and it would widen the trusted origins beyond `BETTER_AUTH_URL` (see
   `docs/security.md`).
@@ -396,6 +415,12 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 ## Rules
 - Ask before adding a dependency.
 - Never edit an applied migration; create a new one.
+- Migrations are backward compatible (expand/contract): deployed databases migrate in the
+  Vercel build while the previous deployment is live, and an instant rollback runs old code on
+  the new schema. Drops, renames and tightened constraints ship in a later PR.
+- Deployment: only `main` deploys (no PR previews; `vercel.json` skips non-production builds).
+  Never "Redeploy" an old commit in Vercel (it would migrate with an older migrations folder);
+  roll back with Instant Rollback (`docs/deploy.md`).
 - Prisma can't express CHECK constraints or partial unique indexes. Create the
   migration with `npx prisma migrate dev --create-only`, append the raw SQL, then
   apply. Afterwards `npx prisma migrate diff --from-config-datasource --to-schema

@@ -20,6 +20,14 @@ Rules:
   before doing anything.
 - Edit `migration.sql` with editor tools, not PowerShell `Get-Content`/`Set-Content`
   (the section headers contain non-ASCII characters that PowerShell 5.1 corrupts).
+- Backward compatible only (expand/contract). Deployed databases migrate in the Vercel build,
+  while the previous deployment is still live, and an instant rollback runs old code on the new
+  schema. A migration must work with the code currently on `main`: add tables, indexes, and
+  columns that are nullable or have a default. A drop, rename, or tightened constraint ships in a
+  later PR, once no deployed code uses the old shape. CI can't check this; say it in the PR.
+- A migration that drops and recreates `audit_logs` or `_prisma_migrations` restores the app
+  role's default grants: re-run the `REVOKE`s on every deployed database (`docs/deploy.md`) and
+  say so in the PR.
 - Prisma is pinned at 7.10.1. Don't upgrade it.
 - Local services must be running: `docker compose up -d`.
 
