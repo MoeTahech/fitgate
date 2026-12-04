@@ -109,7 +109,10 @@ to it and pick region `eu-west-1`.
 1. Install the Vercel GitHub app for `MoeTahech/racklane` only (not all repositories).
 2. Import the repository as project `racklane`. Framework Next.js. Leave Build Command and
    Ignored Build Step on their defaults: `vercel.json` sets both (`npm run build:vercel`, and
-   skipping every non-production build). Production Branch: `main`. Add **no** environment
+   an `ignoreCommand` that logs `VERCEL_ENV`, `VERCEL_TARGET_ENV` and the branch, then exits 1
+   (build) when `VERCEL_ENV` is `production` or the branch is `main`, and 0 (skip) otherwise).
+   If the step misbehaves, a manual Redeploy must untick "Use project's Ignore Build Step".
+   Production Branch: `main`. Add **no** environment
    variables on the import screen: variables entered there are not limited to Production, so
    the owner `DIRECT_URL` and every secret would also land in Preview and Development. Deploy
    starts the first production build right away; it fails at
