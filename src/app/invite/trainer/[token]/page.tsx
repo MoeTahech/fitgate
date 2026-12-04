@@ -3,6 +3,7 @@ import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
 import { CenteredCard, CenteredPage } from "@/components/centered-card";
+import { ResetWhenHidden } from "@/components/reset-when-hidden";
 import { SignOutButton } from "@/components/sign-out-button";
 import { TextLink } from "@/components/text-link";
 import { buttonVariants } from "@/components/ui/button";
@@ -90,7 +91,9 @@ async function InviteView({ params }: { params: PageProps<"/invite/trainer/[toke
 
   return (
     <CenteredCard title="Accept your trainer invite" description={description}>
-      <AcceptInviteForm token={token} />
+      <ResetWhenHidden>
+        <AcceptInviteForm token={token} />
+      </ResetWhenHidden>
     </CenteredCard>
   );
 }

@@ -330,6 +330,7 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   freely). `src/components/` holds the app components pages use: `PageContainer`,
   `PageHeader`/`SectionHeader`, `CenteredPage`/`CenteredCard` (auth and invite pages; pass
   `focusTitle` on a success view that replaces a form so focus moves to its heading),
+  `ResetWhenHidden` (remounts its children when Activity hides the route; see Conventions),
   `FormField`/`InputField`/`SelectField`/`TextareaField`/`CheckboxField` (native, submits without script), `SubmitButton`, `FormAlert` (form-level messages),
   `InlineStatus` (result line next to a row action; both are always-mounted live regions built
   on `LiveRegions`: in client components render them unconditionally and pass the message or
@@ -372,6 +373,16 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
 - Validate all external input with Zod. Client forms show Zod field errors with
   `showFieldErrors(form, errors, setErrors)` from `src/lib/forms/field-errors.ts` (flushes the
   errors, then focuses the first invalid field so its error is read out).
+- With `cacheComponents`, a route the user leaves stays mounted in a hidden `<Activity>` (up to
+  3 routes) and comes back with its React state and DOM input values. Signed-out forms (auth and
+  invite pages) are rendered inside `<ResetWhenHidden>` where the page renders them (directly
+  around the form, inside the page segment, never in a shared layout, which doesn't hide between
+  sibling pages), so a typed or submitted email, a password or a success view never shows for the
+  next person on a shared browser; half-typed input is cleared on purpose
+  (`docs/plans/auth-form-state.md`). `tests/ui/reset-when-hidden-forms.test.ts` lists each form
+  and the file that renders it, and fails on a stateful client component under `src/app/(auth)`
+  or `src/app/invite` that isn't listed. Other forms keep their state across navigations unless
+  a stale message would mislead; then reset per the bundled "Preserving UI state" guide.
 - Authorization is enforced on the server, never only in the UI.
 - Store times in UTC; convert to the gym's time zone (`GymSettings.timeZone`) only for
   display and for local-calendar math (periods, opening hours), via `src/lib/time.ts`.

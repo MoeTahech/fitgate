@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { byAttr, byTag, find, findAll, renderMarkup } from "../../../tests/support/markup";
 import { SignInForm } from "./sign-in/sign-in-form";
+import SignUpPage from "./sign-up/page";
 import { SignUpForm } from "./sign-up/sign-up-form";
 
 const NEXT = "/invite/membership/abc";
@@ -9,6 +10,15 @@ vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
   useSearchParams: () => new URLSearchParams({ next: NEXT, email: "pat@example.test" }),
 }));
+
+describe("sign-up page", () => {
+  it("renders the form's fields through its wrappers", () => {
+    const page = renderMarkup(<SignUpPage />);
+    for (const name of ["name", "email", "password"]) {
+      expect(find(page, byAttr("name", name))).toBeDefined();
+    }
+  });
+});
 
 describe.each([
   { name: "sign-in form", form: <SignInForm />, link: "/sign-up" },
