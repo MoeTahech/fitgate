@@ -30,7 +30,9 @@ Last done: _not yet_ (fill in the date after the first deploy).
    `fitgate`. Note the owner role in the connection details (default `neondb_owner`; if it is
    different, use that name below).
 2. From the connection details, note two hosts: the **direct** host (`ep-<id>.eu-central-1.aws.neon.tech`)
-   and the **pooled** host (`ep-<id>-pooler.eu-central-1.aws.neon.tech`).
+   and the **pooled** host (`ep-<id>-pooler.eu-central-1.aws.neon.tech`). The app waits up to
+   10 s to start a transaction and 8 s for a connection (`src/lib/db.ts`), so the first request
+   after Neon autosuspends wakes the compute instead of failing with P2028.
 3. Generate the app role's password (48 hex characters, 192 bits; Neon refuses SQL-set passwords
    under 60 bits of entropy, check its "Manage roles" docs if that changes). Put it straight into
    your password manager:
