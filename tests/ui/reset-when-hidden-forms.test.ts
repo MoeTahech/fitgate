@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = resolve(__dirname, "../..");
 const SCANNED = ["src/app/(auth)", "src/app/invite"];
 
-/** Each signed-out form, the file it is defined in, and the file that renders it inside `ResetWhenHidden`. */
+/** Each auth and invite form, the file it is defined in, and the file that renders it inside `ResetWhenHidden`. */
 const FORMS = [
   { form: "SignInForm", source: "src/app/(auth)/sign-in/sign-in-form.tsx", renderedIn: "src/app/(auth)/sign-in/page.tsx" },
   { form: "SignUpForm", source: "src/app/(auth)/sign-up/sign-up-form.tsx", renderedIn: "src/app/(auth)/sign-up/page.tsx" },
@@ -36,7 +36,7 @@ const FORMS = [
   },
 ];
 
-/** Stateful components rendered only inside the forms above, so they are reset with them. */
+/** Client components rendered only inside the forms above, so they are reset with them. */
 const NESTED = ["src/app/(auth)/resend-verification.tsx"];
 
 function read(file: string): string {
@@ -51,15 +51,20 @@ function scannedFiles(): string[] {
   );
 }
 
-function isStatefulClientComponent(source: string): boolean {
-  return /^["']use client["'];/m.test(source) && /\b(?:useState|useActionState|useReducer)\s*[<(]/.test(source);
+/** A client component that holds state or renders inputs whose DOM values Activity would keep. */
+function needsReset(source: string): boolean {
+  const isClient = /^\s*["']use client["']/m.test(source);
+  const holdsState = /\b(?:useState|useActionState|useReducer)\s*[<(]/.test(source);
+  const rendersInputs = /<(?:form|input|InputField)\b/.test(source);
+  return isClient && (holdsState || rendersInputs);
 }
 
+/** The form is the first child of a `<ResetWhenHidden>` (props and later siblings may contain anything). */
 function wrapsForm(source: string, form: string): boolean {
-  return new RegExp(`<ResetWhenHidden>\\s*<${form}\\b[^>]*/>\\s*</ResetWhenHidden>`).test(source);
+  return new RegExp(`<ResetWhenHidden>\\s*<${form}\\b[\\s\\S]*?</ResetWhenHidden>`).test(source);
 }
 
-describe("signed-out forms reset when their route is hidden", () => {
+describe("auth and invite forms reset when their route is hidden", () => {
   it.each(FORMS)("$renderedIn wraps $form in ResetWhenHidden", ({ form, renderedIn }) => {
     const source = read(renderedIn);
     expect(source).toMatch(/from "@\/components\/reset-when-hidden"/);
@@ -70,11 +75,11 @@ describe("signed-out forms reset when their route is hidden", () => {
     expect(read(source)).toMatch(new RegExp(`export function ${form}\\b`));
   });
 
-  it("covers every stateful client component in the auth and invite pages", () => {
+  it("covers every stateful or input-rendering client component in the auth and invite pages", () => {
     const covered = new Set([...FORMS.map((entry) => entry.source), ...NESTED]);
-    const stateful = scannedFiles().filter((file) => isStatefulClientComponent(read(file)));
-    expect(stateful.length).toBeGreaterThanOrEqual(FORMS.length);
-    expect(stateful.filter((file) => !covered.has(file))).toEqual([]);
+    const flagged = scannedFiles().filter((file) => needsReset(read(file)));
+    expect(flagged.length).toBeGreaterThanOrEqual(FORMS.length);
+    expect(flagged.filter((file) => !covered.has(file))).toEqual([]);
   });
 
   it.each(NESTED)("%s is rendered only by the listed forms", (nested) => {
@@ -86,17 +91,40 @@ describe("signed-out forms reset when their route is hidden", () => {
   });
 });
 
+describe("needsReset", () => {
+  it.each([
+    ['"use client";\nconst [a, setA] = useState(0);', "state"],
+    ["'use client'\nconst [state, action] = useActionState(fn, initial);", "action state, no semicolon"],
+    ['"use client";\nreturn <form onSubmit={submit}><button /></form>;', "a form element"],
+    ['"use client";\nreturn <input name="email" />;', "an input element"],
+    ['"use client";\nconst [pending, start] = useTransition();\nreturn <InputField name="email" />;', "InputField"],
+  ])("flags %s (%s)", (source) => {
+    expect(needsReset(source)).toBe(true);
+  });
+
+  it.each([
+    ['const [a, setA] = useState(0);\nreturn <form />;', "a server file"],
+    ['"use client";\nreturn <Button onClick={go}>Go</Button>;', "a stateless client component"],
+    ['"use client";\nreturn <InputFieldset />;', "a similar name"],
+  ])("ignores %s (%s)", (source) => {
+    expect(needsReset(source)).toBe(false);
+  });
+});
+
 describe("wrapsForm", () => {
   it.each([
-    "<ResetWhenHidden><SignUpForm /></ResetWhenHidden>",
-    "<ResetWhenHidden>\n  <AcceptInviteForm token={token} planName={invite.planName} />\n</ResetWhenHidden>",
-  ])("accepts %s", (source) => {
-    expect(wrapsForm(source, source.includes("SignUp") ? "SignUpForm" : "AcceptInviteForm")).toBe(true);
+    ["<ResetWhenHidden><SignUpForm /></ResetWhenHidden>", "SignUpForm"],
+    ["<ResetWhenHidden>\n  <AcceptInviteForm token={token} planName={invite.planName} />\n</ResetWhenHidden>", "AcceptInviteForm"],
+    ["<ResetWhenHidden>\n  <SignUpForm onDone={() => track()} />\n</ResetWhenHidden>", "SignUpForm"],
+    ["<ResetWhenHidden>\n  <SignUpForm />\n  <p>Help</p>\n</ResetWhenHidden>", "SignUpForm"],
+  ])("accepts %s", (source, form) => {
+    expect(wrapsForm(source, form)).toBe(true);
   });
 
   it.each([
     "<SignUpForm />",
     "<ResetWhenHidden><div><SignUpForm /></div></ResetWhenHidden>",
+    "<ResetWhenHidden><p>Help</p><SignUpForm /></ResetWhenHidden>",
     "<ResetWhenHidden><SignUpFormLegacy /></ResetWhenHidden>",
   ])("rejects %s", (source) => {
     expect(wrapsForm(source, "SignUpForm")).toBe(false);

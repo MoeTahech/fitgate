@@ -93,8 +93,10 @@ to let React handle the reset"). Why B:
 |---|---|
 | 1 | **Option B**: one `ResetWhenHidden` wrapper, no per-form reset code. |
 | 2 | **A half-typed form is cleared after leaving the page, on purpose.** The reset is unconditional, not only after a submit (unlike the docs' `shouldReset` ref): on a shared browser an unsubmitted email or password is as private as a submitted one (docs: "a draft composed by one user shouldn't be visible to another"). Cost: a half-typed sign-up is gone after a detour to Sign in. |
-| 3 | **Placement: where the form is rendered, inside the page segment.** Not in `(auth)/layout.tsx`: the layout stays visible when moving between sibling auth pages, so it would never hide. The five auth `page.tsx` files wrap their form: `<Suspense><ResetWhenHidden><SignUpForm /></ResetWhenHidden></Suspense>`. The two invite pages wrap `<AcceptInviteForm>` inside `InviteView` (same `page.tsx`), not the whole view, whose server parts re-render per request anyway. `ResendVerification` and `ResendForm` are reset with the form that renders them. No form component changes. |
+| 3 | **Placement: where the form is rendered, inside the page segment.** Not in `(auth)/layout.tsx`: the layout stays visible when moving between sibling auth pages, so it would never hide. The five auth `page.tsx` files wrap their form directly: `<Suspense><ResetWhenHidden><SignUpForm /></ResetWhenHidden></Suspense>` (forgot-password has no `<Suspense>`, as before: `<ResetWhenHidden><ForgotPasswordForm /></ResetWhenHidden>`). The two invite pages wrap `<AcceptInviteForm>` inside `InviteView` (same `page.tsx`), not the whole view, whose server parts re-render per request anyway. `ResendVerification` and `ResendForm` are reset with the form that renders them. No form component changes. |
 | 4 | **Work on mount re-runs on remount; checked, harmless.** None of the wrapped forms has a `useEffect`/`useLayoutEffect`. `CardTitleHeading`'s effect focuses only when `focus` is true, which is false in every default view. `verify-email-view.tsx` does **not** verify a token: Better Auth's `GET /api/auth/verify-email` consumes it server-side and then redirects to `/verify-email?next=…` (`verificationCallbackURL`), and the page reads only `next` and `error`. Its only mount work is `authClient.useSession()`: the session atom is module-level (not reset by a remount), and subscribing again triggers a read-only `GET /get-session`, deduped within nanostores' `STORE_UNMOUNT_DELAY`. That already happens today on every re-show (Activity tears down the subscription when hidden), so the remount adds nothing. Pre-existing, not changed here: for a signed-out visitor that refetch sets `isPending` (data is null), which briefly shows "Checking your email…" on return. The invite accept forms run nothing on mount (`useActionState` with an idle initial state). |
+| 5 | **Accepted trade-off: a request in flight when the route hides loses its visible result.** The removed instance's `setState` is ignored, so a user who submits sign-up (or forgot-password, verify-email resend) and leaves before the response comes back to a blank form, although the account was created or the email sent; submitting sign-up again then gets the existing-account error. A sign-in that succeeds after the user left still calls `hardNavigate(next)` from the removed instance and takes them to `next`, as it did before this change. Not handled (no navigation blocking while `pending`): the window is one request long, nothing is lost on the server, and the alternative, keeping the result across the hide, is exactly the state this fix removes. |
+| 6 | **The invite accept forms are signed-in forms.** They render only for a signed-in user whose email matches the invite, and sign-out is a full reload, so the shared-browser argument doesn't apply to them; they are wrapped only so a stale accepted view or error doesn't come back. |
 
 CLAUDE.md rules kept:
 - `FormAlert`/`InlineStatus` live regions: no change inside a visible lifetime. The remount
@@ -104,24 +106,27 @@ CLAUDE.md rules kept:
   to the heading.
 - Dev Strict Mode runs the cleanup once on mount, so children remount once in development only.
 
-Docs: CLAUDE.md (component list: `ResetWhenHidden`; Conventions: signed-out pages with forms
-wrap their client form in it, and why), `docs/security.md` (client state on shared browsers).
+Docs: CLAUDE.md (component list: `ResetWhenHidden`; Conventions: the auth and invite pages wrap
+their client form in it, and why), `docs/security.md` (client state on shared browsers).
 
 ## 4. Tests
 
 With `renderMarkup` (no DOM; effects never run on the server):
-- `src/components/reset-when-hidden.test.tsx`: renders its children unchanged (same markup as
-  without the wrapper, no extra element).
+- `src/components/reset-when-hidden.test.tsx`: renders its children unchanged (the `renderMarkup`
+  tree with the wrapper equals the tree without it, so no extra element).
 - A guard test (`tests/ui/reset-when-hidden-forms.test.ts`, source scan like `no-raw-styles`),
   matching decision 3's placement exactly:
   - an explicit list of (file that renders the form, form component): the five auth `page.tsx`
     files with `SignInForm`, `SignUpForm`, `ForgotPasswordForm`, `ResetPasswordForm`,
-    `VerifyEmailView`, and the two invite `page.tsx` files with `AcceptInviteForm`. Each file must
-    have `<ResetWhenHidden>` directly enclosing `<FormName` (whitespace-tolerant regex);
-  - completeness: every `"use client"` file under `src/app/(auth)` and `src/app/invite` that uses
-    `useState` or `useActionState` must be the source of a listed form or on a short "rendered
-    inside a listed form" list (`resend-verification.tsx`). A new stateful auth or invite form
-    fails the test until it is wrapped and listed.
+    `VerifyEmailView`, and the two invite `page.tsx` files with `AcceptInviteForm`. In each file
+    the form must be the first child of a `<ResetWhenHidden>` (its props and later siblings may
+    contain anything);
+  - completeness: every client file (`"use client"`, with or without a semicolon) under
+    `src/app/(auth)` and `src/app/invite` that uses `useState`, `useActionState` or `useReducer`,
+    or renders a `<form>`, `<input>` or `InputField` (uncontrolled values need no hook to leak),
+    must be the source of a listed form or on a short "rendered inside a listed form" list
+    (`resend-verification.tsx`). A new auth or invite form fails the test until it is wrapped and
+    listed.
 - Existing `auth-forms.test.tsx` keeps passing; add a `renderMarkup(<SignUpPage />)` check that the
   form's fields still render through the wrapper.
 

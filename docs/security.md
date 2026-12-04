@@ -82,10 +82,11 @@ Edition checked against <https://top10.owasp.org/2025> on 2026-12-02.
   other unexpected failure still refuses the request.
 - **Invite tokens stay in URLs.** That is inherent to emailed links: single use, stored hashed,
   valid 7 days, and the invite pages send `no-referrer` (`plans/deploy-tradeoffs.md`).
-- **Signed-out forms forget what was typed when their page is hidden.** With Cache Components a
-  route the user leaves stays mounted in a hidden `<Activity>`, so on a shared browser the next
-  person could see the previous sign-up address, a failed sign-in's email and password, or a
-  success view. The auth and invite forms render inside `ResetWhenHidden`, which remounts them
+- **Signed-out auth forms forget what was typed when their page is hidden.** With Cache
+  Components a route the user leaves stays mounted in a hidden `<Activity>`, so on a shared
+  browser the next person could see the previous sign-up address, a failed sign-in's email and
+  password, or a success view. The auth forms render inside `ResetWhenHidden`, which remounts them
   as the route hides, also clearing unsubmitted input (`plans/auth-form-state.md`;
-  `tests/ui/reset-when-hidden-forms.test.ts` keeps new ones covered). Signed-in state is cleared by
-  the full reload on sign-in and sign-out (`hardNavigate`).
+  `tests/ui/reset-when-hidden-forms.test.ts` keeps new ones covered). The invite accept forms are
+  signed-in only and use the same wrapper just to clear a stale accepted view or error. Signed-in
+  state is cleared by the full reload on sign-in and sign-out (`hardNavigate`).
