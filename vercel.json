@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build:vercel",
-  "ignoreCommand": "[ \"$VERCEL_ENV\" != \"production\" ]",
+  "ignoreCommand": "echo \"VERCEL_ENV=$VERCEL_ENV VERCEL_TARGET_ENV=$VERCEL_TARGET_ENV REF=$VERCEL_GIT_COMMIT_REF\"; if [ \"$VERCEL_ENV\" = \"production\" ] || [ \"$VERCEL_GIT_COMMIT_REF\" = \"main\" ]; then exit 1; else exit 0; fi",
   "regions": ["fra1"]
 }
