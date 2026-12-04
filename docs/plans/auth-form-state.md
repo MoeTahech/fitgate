@@ -142,6 +142,11 @@ Cannot be tested without a DOM (hide/show, effects, focus), so a manual check on
 
 Driven with Playwright MCP where it can; screen reader checks in step 6 are by hand.
 
+**Result (by hand in Chrome, `npm run build` + `npm run start`):** passed for sign-up (including
+the browser Back button), the sign-in error, the unverified notice, forgot-password, the hidden
+DOM, focus, and the console. **Deferred to the accessibility pass:** step 4 (invite accept) and
+the screen reader part of step 6.
+
 ## 5. Implementation steps
 
 1. `docs: plan auth form state fix` (this file).
