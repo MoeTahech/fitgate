@@ -16,7 +16,7 @@ and secrets (decision 1).
 | Upstash Redis | Free | primary `eu-central-1`, no read regions | `racklane-staging` |
 | Resend | Free, test mode (no domain yet) | not regional until a domain is verified | API key `racklane-staging` |
 
-Last done: _not yet_ (fill in the date after the first deploy).
+Last done: 2026-12-04 (first deploy and smoke test, section 7).
 
 ## 1. Accounts
 
@@ -27,10 +27,12 @@ Last done: _not yet_ (fill in the date after the first deploy).
 ## 2. Neon (database)
 
 1. Create a project `racklane-staging`: Postgres **17**, AWS **eu-central-1**, database name
-   `fitgate`. Note the owner role in the connection details (default `neondb_owner`; if it is
-   different, use that name below).
+   `fitgate`. Note the owner role shown in the connection details (e.g. `neondb_owner`); it is
+   `<owner role>` below.
 2. From the connection details, note two hosts: the **direct** host (`ep-<id>.eu-central-1.aws.neon.tech`)
-   and the **pooled** host (`ep-<id>-pooler.eu-central-1.aws.neon.tech`). The app waits up to
+   and the **pooled** host (`ep-<id>-pooler.eu-central-1.aws.neon.tech`). The console shows only
+   owner connection strings: the `fitgate_app` pooled URL is built by hand from the pooled host
+   (see the `DATABASE_URL` row in section 5). The app waits up to
    10 s to start a transaction and 8 s for a connection (`src/lib/db.ts`), so the first request
    after Neon autosuspends wakes the compute instead of failing with P2028.
 3. Generate the app role's password (48 hex characters, 192 bits; Neon refuses SQL-set passwords
@@ -44,14 +46,16 @@ Last done: _not yet_ (fill in the date after the first deploy).
    console; nothing lands in the SQL editor's history):
 
    ```powershell
-   docker run --rm -it postgres:17 psql "host=<direct host> dbname=fitgate user=neondb_owner sslmode=require channel_binding=require"
+   docker run --rm -it postgres:17 psql "host=<direct host> dbname=fitgate user=<owner role> sslmode=require channel_binding=require"
    ```
 5. Create the app role. It is created in SQL, not in the console, because console roles join
    `neon_superuser` (decision 2). Don't use psql's `\password`: it hashes the password on the
    client, and Neon refuses hashed passwords because it checks each password's entropy, so the
    password must arrive in plain text. `\prompt` reads it into a psql variable instead (not into
-   the psql history; the `--rm` container is removed on exit anyway). Paste the three blocks one
-   at a time: a pasted block would feed its next line to `\prompt` as the password.
+   the psql history; the `--rm` container is removed on exit anyway). Enter the first two blocks
+   one line at a time (the `\prompt` line and the `ALTER ROLE` line each on their own): a
+   multi-line paste breaks psql's meta-commands and would feed the next pasted line to `\prompt`
+   as the password.
 
    First block; at the prompt, paste the hex password (it is shown on screen) and press Enter:
 
@@ -74,9 +78,9 @@ Last done: _not yet_ (fill in the date after the first deploy).
    ```sql
    GRANT CONNECT ON DATABASE fitgate TO fitgate_app;
    GRANT USAGE ON SCHEMA public TO fitgate_app;
-   ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+   ALTER DEFAULT PRIVILEGES FOR ROLE <owner role> IN SCHEMA public
      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO fitgate_app;
-   ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public
+   ALTER DEFAULT PRIVILEGES FOR ROLE <owner role> IN SCHEMA public
      GRANT USAGE, SELECT ON SEQUENCES TO fitgate_app;
    \q
    ```
@@ -112,15 +116,20 @@ to it and pick region `eu-west-1`.
    an `ignoreCommand` that logs `VERCEL_ENV`, `VERCEL_TARGET_ENV` and the branch, then exits 1
    (build) when `VERCEL_ENV` is `production` or the branch is `main`, and 0 (skip) otherwise).
    If the step misbehaves, a manual Redeploy must untick "Use project's Ignore Build Step".
+   Canceled branch builds are hidden in the default Deployments list: filter by Environment:
+   Preview to see them ("Canceled by Ignored Build Step").
    Production Branch: `main`. Add **no** environment
    variables on the import screen: variables entered there are not limited to Production, so
    the owner `DIRECT_URL` and every secret would also land in Preview and Development. Deploy
    starts the first production build right away; it fails at
    `[vercel-build] DIRECT_URL is not set` before `next build`, so nothing migrates.
 3. Settings → Environment Variables: add the variables below, each with only **Production**
-   ticked (untick Preview and Development). Mark every secret **Sensitive**.
+   ticked (untick Preview and Development). Mark every secret **Sensitive**. A Sensitive value
+   can't be read back, only overwritten, and any change (a new or overwritten variable) takes
+   effect only after a redeploy.
 4. Settings to check before the next deploy:
-   - Build and Deployment → Node.js Version shows 24.x (from `engines.node`).
+   - Build and Deployment → Node.js Version: the dropdown defaults to 26.x; set it to 24.x (what
+     `engines.node` says).
    - Environment Variables → "Automatically expose System Environment Variables" is on
      (`VERCEL`, `VERCEL_ENV` are needed by the build script and `env.ts`).
    - Deployment Protection → Vercel Authentication: **All Deployments** (decision 13). Create a
@@ -130,14 +139,15 @@ to it and pick region `eu-west-1`.
    - Git → Fork Protection stays on.
 5. Deployments → the failed `main` deployment from step 2 → Redeploy. It is the current `main`
    commit, so its migrations folder is current (unlike an old commit, section 9). This build
-   reads the variables and migrates (section 6, step 4).
+   reads the variables and migrates (section 6, step 4). Builds run in `iad1` although functions
+   run in `fra1`; that is the build location only.
 
 ### Environment variables (Production only)
 
 | Variable | Value comes from | Sensitive |
 |---|---|---|
-| `DATABASE_URL` | Neon pooled host, user `fitgate_app` and its password: `postgresql://fitgate_app:<password>@<pooled host>/fitgate?sslmode=require` | yes |
-| `DIRECT_URL` | Neon direct host, owner role: `postgresql://neondb_owner:<password>@<direct host>/fitgate?sslmode=require` (migrations only, decision 5) | yes |
+| `DATABASE_URL` | Neon pooled host, user `fitgate_app` and its password, built by hand (the console shows only owner strings): `postgresql://fitgate_app:<password>@<pooled host>/fitgate?sslmode=require` | yes |
+| `DIRECT_URL` | Neon direct host, owner role: `postgresql://<owner role>:<password>@<direct host>/fitgate?sslmode=require` (migrations only, decision 5) | yes |
 | `BETTER_AUTH_SECRET` | new: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` | yes |
 | `HASH_SECRET` | new, same command (a different value) | yes |
 | `BETTER_AUTH_URL` | `https://<project>.vercel.app` (the production alias, no trailing slash) | no |
@@ -149,6 +159,10 @@ to it and pick region `eu-west-1`.
 | `SMTP_USER` | `resend` | no |
 | `SMTP_PASSWORD` | the Resend API key | yes |
 | `EMAIL_FROM_ADDRESS` | `onboarding@resend.dev` (until a domain is verified) | no |
+
+`pg` warns that `require` is treated as `verify-full`, so the certificate is already verified.
+Keep `require`: it is the value Prisma's CLI documents (`DIRECT_URL` is used by
+`prisma migrate deploy`). Revisit if `pg` changes what `require` means.
 
 Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-for` and refuses
 `x-forwarded-for`), `ALLOW_INDEXING` (only the future production project), `BETTER_AUTH_TRUSTED_ORIGINS`
@@ -173,19 +187,19 @@ Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-
    ```
 
    Run these again after any later migration that drops and recreates either table.
-6. Seed and first admin from your machine (decision 7). This reads the app role's pooled URL
-   without echoing it or saving it in the history, refuses anything that isn't a Neon URL (an
-   empty value would fall back to `.env` and seed your local database), and always removes it:
+6. Seed and first admin from your machine (decision 7). In the VS Code terminal,
+   `Read-Host -AsSecureString` and the hidden password prompt of `auth:create-admin` don't accept
+   Ctrl+V, so the secrets go through the clipboard: copy one from your password manager, read it
+   into an environment variable, then overwrite the clipboard. This keeps them out of the shell
+   history. The script refuses anything that isn't a Neon URL (an empty value would fall back to
+   `.env` and seed your local database) and always removes the variables. `create-admin` prompts
+   for the name and email, and takes the password from `ADMIN_PASSWORD`:
 
    ```powershell
-   $secure = Read-Host "Staging DATABASE_URL (fitgate_app, pooled)" -AsSecureString
-   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-   try {
-     $env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-   } finally {
-     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-     Remove-Variable secure, bstr
-   }
+   # Copy the app role's pooled URL (fitgate_app), then:
+   $env:DATABASE_URL = (Get-Clipboard).Trim(); Set-Clipboard " "
+   # Copy the admin password, then:
+   $env:ADMIN_PASSWORD = (Get-Clipboard).Trim(); Set-Clipboard " "
    try {
      if (-not ($env:DATABASE_URL -like "*.neon.tech*")) { throw "Not a Neon connection string; nothing was run." }
      npm run db:seed
@@ -193,7 +207,7 @@ Never set: `CLIENT_IP_HEADER` (on Vercel, production forces `x-vercel-forwarded-
      npm run auth:create-admin
      if ($LASTEXITCODE -ne 0) { throw "create-admin failed (exit $LASTEXITCODE)" }
    } finally {
-     Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+     Remove-Item Env:DATABASE_URL, Env:ADMIN_PASSWORD -ErrorAction SilentlyContinue
    }
    ```
 
@@ -211,12 +225,17 @@ design. Never "fix" that with `trustedOrigins` or `BETTER_AUTH_TRUSTED_ORIGINS`:
 
 Record results and the date in the follow-up PR (plan step 5).
 
+**Results:** smoke test passed 2026-12-04. It found four bugs, fixed in #18 (cold start), #20
+(auth form state), #22 (role select width) and #23 (Permissions-Policy); the couples flow also
+led to #24 (invite accept).
+
 - [ ] **Plus-address probe:** sign up as `<you>+probe@<your domain>`. Note whether the
       verification email arrives. If it does, every test account is a plus-address of your inbox.
-      If not (decision 10): your real address is the account whose emails are tested; other
-      accounts sign up on an alias and are marked verified in the Neon SQL editor
-      (`UPDATE users SET email_verified = true WHERE email = '<alias>';`). That is staging test
-      data only, never done on production.
+      If not (decision 10): Resend test mode refuses plus-addresses (550 on `DATA`), so your real
+      address is the only account that gets emails; other accounts sign up on an alias and are
+      marked verified with SQL on staging (`UPDATE users SET email_verified = true WHERE email =
+      '<alias>';` in the Neon SQL editor). That is staging test data only, never done on
+      production. This is how the 2026-12-04 run went.
 - [ ] **Refused recipient:** for a sign-up Resend refuses, note whether the user row exists, what
       the sign-up page shows, and that the runtime log line `[email] delivery failed` holds no
       address (only `name`, `code`, `responseCode`, `command`).
@@ -231,12 +250,12 @@ Record results and the date in the follow-up PR (plan step 5).
       client-sent `x-forwarded-for`, so the fake values below never reach the app and this can't
       show whether a spoofed header would be trusted. The protection against that is `env.ts`:
       on Vercel, production forces `x-vercel-forwarded-for` and refuses
-      `CLIENT_IP_HEADER=x-forwarded-for`. Bypass secret read without echoing it:
+      `CLIENT_IP_HEADER=x-forwarded-for`. Bypass secret read from the clipboard (section 6,
+      step 6, explains why), so it is neither echoed nor in the history:
 
       ```powershell
-      $secure = Read-Host "Protection bypass secret" -AsSecureString
-      $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-      try { $bypass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr); Remove-Variable secure, bstr }
+      # Copy the protection bypass secret, then:
+      $bypass = (Get-Clipboard).Trim(); Set-Clipboard " "
       try {
         1..6 | ForEach-Object {
           curl.exe -s -o NUL -w "%{http_code}`n" -X POST "https://<project>.vercel.app/api/auth/sign-in/email" `
@@ -262,7 +281,8 @@ Record results and the date in the follow-up PR (plan step 5).
 - [ ] Couples flow: an alias owner gets a membership by manual payment, invites your real
       address, which receives the link and accepts.
 - [ ] A push to a non-`main` branch creates no running deployment: Vercel lists it as skipped or
-      canceled (`ignoreCommand`), with no build.
+      canceled (`ignoreCommand`), with no build. Filter Deployments by Environment: Preview to
+      see it (section 5, step 2).
 - [ ] Neon → Monitoring: connection count stays low (no pool leak).
 
 ## 8. Backups
@@ -270,14 +290,16 @@ Record results and the date in the follow-up PR (plan step 5).
 Neon Free restores to any point in the last 6 hours. Enough for staging; production needs more
 (decision 16).
 
-**Test restore** (once, during the first smoke test; record the date here: _not yet_):
+**Test restore** (once, during the first smoke test; passed 2026-12-04):
 
-1. Neon → Branches → Create branch from `main` at a point in time about 1 hour back.
+1. Neon → Branches → Create branch from the default branch (`production`), choosing "Branch data
+   and schema from a past point in time", about 1 hour back (times are shown in local time). Set
+   auto-delete on the branch (e.g. 1 day).
 2. In that branch's SQL editor: `SELECT count(*) FROM plans;` and check one known row
    (`SELECT name FROM plans ORDER BY name LIMIT 3;`).
-3. Delete the branch.
+3. Delete the branch (auto-delete is the fallback).
 
-**Real restore:** Neon → Restore → restore the `main` branch to a point in time. Neon keeps the
+**Real restore:** Neon → Restore → restore the `production` branch to a point in time. Neon keeps the
 pre-restore state as a backup branch. The restored `_prisma_migrations` is older too, and the live
 deployment now runs current code against the older schema. Right away, redeploy the current
 `main` commit (Vercel → Deployments → the current production deployment → Redeploy): its
@@ -299,15 +321,9 @@ live, run the `REVOKE`s from section 6 again.
   it by hand):
 
   ```powershell
-  $secure = Read-Host "Staging DIRECT_URL (owner role, direct host)" -AsSecureString
-  $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-  try {
-    $env:DIRECT_URL = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-    $env:DATABASE_URL = $env:DIRECT_URL
-  } finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-    Remove-Variable secure, bstr
-  }
+  # Copy the staging DIRECT_URL (owner role, direct host), then:
+  $env:DIRECT_URL = (Get-Clipboard).Trim(); Set-Clipboard " "
+  $env:DATABASE_URL = $env:DIRECT_URL
   try {
     if (-not ($env:DIRECT_URL -like "*.neon.tech*") -or ($env:DIRECT_URL -like "*-pooler*")) { throw "Not a direct Neon connection string; nothing was run." }
     npx prisma migrate resolve --rolled-back <name>
