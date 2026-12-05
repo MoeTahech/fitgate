@@ -46,6 +46,7 @@ export function RoleForm({
           defaultValue={role}
           onChange={(event) => setSelected(parseRole(event.target.value) ?? role)}
           size="sm"
+          className="min-w-32 shrink-0"
           aria-label={`Role for ${userName}`}
         >
           {ROLES.map((value) => (
