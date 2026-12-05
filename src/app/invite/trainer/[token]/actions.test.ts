@@ -12,7 +12,7 @@ const cache = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("@/lib/auth/session", async () => {
   const guards = await import("@/lib/auth/guards");
   const getSessionUser = async () => session.user;
-  return { ...guards.createGuards(getSessionUser), getSessionUser };
+  return { ...guards, ...guards.createGuards(getSessionUser), getSessionUser };
 });
 vi.mock("next/cache", () => ({ refresh: cache.refresh }));
 vi.mock("@/lib/request-ip", () => ({ getRequestIp: async () => null, getRequestIpHash: async () => null }));

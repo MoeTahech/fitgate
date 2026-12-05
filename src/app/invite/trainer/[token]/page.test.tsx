@@ -11,7 +11,7 @@ const session = vi.hoisted(() => ({ user: null as SessionUser | null }));
 vi.mock("@/lib/auth/session", async () => {
   const guards = await import("@/lib/auth/guards");
   const getSessionUser = async () => session.user;
-  return { ...guards.createGuards(getSessionUser), getSessionUser };
+  return { ...guards, ...guards.createGuards(getSessionUser), getSessionUser };
 });
 
 afterEach(() => {

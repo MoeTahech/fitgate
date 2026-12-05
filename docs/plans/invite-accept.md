@@ -93,6 +93,12 @@ which shows "Role: Trainer". Change it when the trainer area ships.
   account page.
 - The card's copy is past tense, so a later visit still reads true. It shows only to the person
   who accepted, and its button leads to the current state of the membership or account.
+- Leaving the page while the accept is in flight skips the hard navigation: `ResetWhenHidden`
+  remounts the form, so its effect never sees `accepted`. The accept still commits, the header
+  can show the old role until its `getCurrentUser()` cache expires (300 s), and Back shows the
+  form, which then says "This invite has already been used." Calling `hardNavigate` from a client
+  wrapper around the action would cover it, but would drop the no-JS submit for a one-request
+  window (found in code review).
 
 ### Docs
 
