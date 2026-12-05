@@ -46,7 +46,6 @@ export const PERMISSIONS_POLICY = [
   "geolocation=()",
   "payment=()",
   "usb=()",
-  "browsing-topics=()",
 ].join(", ");
 
 /** Pages whose URL carries a token: send no referrer at all (their `<meta>` tags say the same). */
