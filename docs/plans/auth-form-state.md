@@ -150,7 +150,8 @@ Driven with Playwright MCP where it can; screen reader checks in step 6 are by h
 **Result (by hand in Chrome, `npm run build` + `npm run start`):** passed for sign-up (including
 the browser Back button), the sign-in error, the unverified notice, forgot-password, the hidden
 DOM, focus, and the console. **Deferred to the accessibility pass:** step 4 (invite accept) and
-the screen reader part of step 6.
+the screen reader part of step 6. Step 4 is now part of the manual check in
+`docs/plans/invite-accept.md` (step 6 there).
 
 ## 5. Implementation steps
 

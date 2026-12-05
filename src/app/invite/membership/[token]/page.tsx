@@ -29,6 +29,19 @@ async function InviteView({ params }: { params: PageProps<"/invite/membership/[t
   await io();
   const invite = await findMembershipInviteByToken(token);
 
+  if (invite.state === "accepted" && invite.acceptedById && (await getSessionUser())?.id === invite.acceptedById) {
+    return (
+      <CenteredCard
+        title="Invite accepted"
+        description={`You accepted the invite to share the ${invite.planName} membership.`}
+      >
+        <Link href="/account/membership" className={buttonVariants({ size: "lg", className: "w-full" })}>
+          View your membership
+        </Link>
+      </CenteredCard>
+    );
+  }
+
   if (invite.state !== "valid") {
     const copy = UNUSABLE[invite.state];
     return (
@@ -94,7 +107,7 @@ async function InviteView({ params }: { params: PageProps<"/invite/membership/[t
   return (
     <CenteredCard title="Join the shared membership" description={description}>
       <ResetWhenHidden>
-        <AcceptInviteForm token={token} planName={invite.planName} />
+        <AcceptInviteForm token={token} />
       </ResetWhenHidden>
     </CenteredCard>
   );

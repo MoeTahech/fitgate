@@ -232,4 +232,11 @@ describe("findInviteByToken", () => {
     expect((await db.trainerInvite.findUniqueOrThrow({ where: { id: invite.inviteId } })).status).toBe("EXPIRED");
     expect(await findInviteByToken("garbage")).toEqual({ state: "not_found" });
   });
+
+  it("reports who accepted an accepted invite", async () => {
+    const { invite } = await setup();
+    const member = await createUser({ email: invite.email });
+    await acceptTrainerInvite({ userId: member.id, token: invite.token });
+    expect(await findInviteByToken(invite.token)).toEqual({ state: "accepted", acceptedById: member.id });
+  });
 });

@@ -329,7 +329,8 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   for WCAG AA; add new pairs there. `src/components/ui/` holds the shadcn primitives (edit
   freely). `src/components/` holds the app components pages use: `PageContainer`,
   `PageHeader`/`SectionHeader`, `CenteredPage`/`CenteredCard` (auth and invite pages; pass
-  `focusTitle` on a success view that replaces a form so focus moves to its heading),
+  `focusTitle` on a success view that replaces a form without a page load so focus moves to its
+  heading),
   `ResetWhenHidden` (remounts its children when Activity hides the route; see Conventions),
   `FormField`/`InputField`/`SelectField`/`TextareaField`/`CheckboxField` (native, submits without script), `SubmitButton`, `FormAlert` (form-level messages),
   `InlineStatus` (result line next to a row action; both are always-mounted live regions built
@@ -412,6 +413,10 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   own role change), leave with `hardNavigate()` from `src/lib/auth/navigation.ts`,
   not `router.push/replace/refresh`: client navigations keep the root layout and
   the browser-cached `getCurrentUser()` result, so the old user would still show.
+  The invite accept forms (`src/app/invite/*/[token]/accept-form.tsx`) hard-navigate to their own
+  invite URL after every successful accept (their actions don't call `refresh()`); the page then
+  shows an "Invite accepted" card to the user in the invite's `acceptedById`, and "This invite has
+  been used" to anyone else (`docs/plans/invite-accept.md`).
 - Session reads and other request data sit behind `<Suspense>` (`cacheComponents`).
   With `partialPrefetching`, prefetch prerenders can read `headers()`/`cookies()`/
   `params`, so those are no suspension point: call `await io()` (from `next/cache`)

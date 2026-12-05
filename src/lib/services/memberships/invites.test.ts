@@ -670,7 +670,11 @@ describe("findMembershipInviteByToken", () => {
   it("reports accepted, revoked, expired (marking it), and unknown invites", async () => {
     const accepted = await pendingInvite();
     await accept(accepted.partner, accepted.issued.token);
-    expect(await findMembershipInviteByToken(accepted.issued.token)).toEqual({ state: "accepted" });
+    expect(await findMembershipInviteByToken(accepted.issued.token)).toEqual({
+      state: "accepted",
+      acceptedById: accepted.partner.id,
+      planName: "Couples Premium",
+    });
 
     const revoked = await pendingInvite();
     await revokeMembershipInvite({ actorId: revoked.owner.id, inviteId: revoked.issued.inviteId, ipHash: null });

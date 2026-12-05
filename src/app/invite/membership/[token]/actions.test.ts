@@ -48,6 +48,88 @@ function form(token: string): FormData {
   return data;
 }
 
+/** A Couples membership with only its owner, and a pending invite for a verified invitee. */
+async function invited() {
+  const owner = await createUser({ name: "Sam Owner" });
+  const plan = await createCouplesPlan({ name: "Couples Premium" });
+  const membership = await createOwnedMembership(owner, plan, {
+    startsAt: new Date(NOW.getTime() - 5 * DAY),
+    currentPeriodEnd: new Date(NOW.getTime() + 25 * DAY),
+  });
+  const invitee = await createUser({ name: "Pat Invitee" });
+  const invite = await createMembershipInvite(membership.id, owner.id, {
+    email: invitee.email,
+    token: TOKEN,
+    expiresAt: new Date(NOW.getTime() + 30 * DAY),
+  });
+  session.user = { id: invitee.id, name: invitee.name, email: invitee.email, role: "MEMBER" };
+  return { membership, invitee, invite };
+}
+
+function partnerSeats(membershipId: string) {
+  return db.membershipMember.findMany({ where: { membershipId, role: "PARTNER", endedAt: null }, select: { userId: true } });
+}
+
+describe("acceptInviteAction", () => {
+  it("adds the invitee as partner and returns accepted without refreshing the page", async () => {
+    const { membership, invitee, invite } = await invited();
+
+    await expect(acceptInviteAction(IDLE, form(TOKEN))).resolves.toEqual({ status: "accepted" });
+
+    expect(await partnerSeats(membership.id)).toEqual([{ userId: invitee.id }]);
+    expect(await db.membershipInvite.findUniqueOrThrow({ where: { id: invite.id } })).toMatchObject({
+      status: "ACCEPTED",
+      acceptedById: invitee.id,
+    });
+    expect(cache.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refuses a second accept with the same link", async () => {
+    const { membership, invitee } = await invited();
+    await acceptInviteAction(IDLE, form(TOKEN));
+
+    const result = await acceptInviteAction(IDLE, form(TOKEN));
+
+    expect(result).toEqual({ status: "error", message: "This invite has already been used." });
+    expect(await partnerSeats(membership.id)).toEqual([{ userId: invitee.id }]);
+  });
+
+  it("asks a signed-out visitor to sign in and leaves the invite pending", async () => {
+    const { membership, invite } = await invited();
+    session.user = null;
+
+    const result = await acceptInviteAction(IDLE, form(TOKEN));
+
+    expect(result).toEqual({ status: "error", message: "Sign in to accept this invite." });
+    expect((await db.membershipInvite.findUniqueOrThrow({ where: { id: invite.id } })).status).toBe("PENDING");
+    expect(await partnerSeats(membership.id)).toEqual([]);
+  });
+
+  it("refuses an account with a different email and changes nothing", async () => {
+    const { membership, invite } = await invited();
+    const other = await createUser({ name: "Other Person" });
+    session.user = { id: other.id, name: other.name, email: other.email, role: "MEMBER" };
+
+    const result = await acceptInviteAction(IDLE, form(TOKEN));
+
+    expect(result).toEqual({
+      status: "error",
+      message: "This invite was sent to a different email address than the one you're signed in with.",
+    });
+    expect((await db.membershipInvite.findUniqueOrThrow({ where: { id: invite.id } })).status).toBe("PENDING");
+    expect(await partnerSeats(membership.id)).toEqual([]);
+  });
+
+  it("treats an overlong token as an invalid link", async () => {
+    await invited();
+
+    await expect(acceptInviteAction(IDLE, form("x".repeat(129)))).resolves.toEqual({
+      status: "error",
+      message: "This invite link is not valid.",
+    });
+  });
+});
+
 /** A Couples membership whose partner left yesterday, with a pending invite for a verified invitee. */
 async function invitedDuringCooldown() {
   const owner = await createUser({ name: "Sam Owner" });
@@ -91,6 +173,6 @@ describe("acceptInviteAction during the partner cooldown", () => {
     await expect(acceptInviteAction(IDLE, form(TOKEN))).resolves.toEqual({ status: "accepted" });
 
     expect(await db.membershipMember.count({ where: { membershipId: membership.id, userId: invitee.id, endedAt: null } })).toBe(1);
-    expect(cache.refresh).toHaveBeenCalledTimes(1);
+    expect(cache.refresh).not.toHaveBeenCalled();
   });
 });

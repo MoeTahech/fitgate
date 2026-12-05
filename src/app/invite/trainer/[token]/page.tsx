@@ -28,6 +28,16 @@ async function InviteView({ params }: { params: PageProps<"/invite/trainer/[toke
   await io();
   const invite = await findInviteByToken(token);
 
+  if (invite.state === "accepted" && invite.acceptedById && (await getSessionUser())?.id === invite.acceptedById) {
+    return (
+      <CenteredCard title="Invite accepted" description="You accepted the trainer invite.">
+        <Link href="/account" className={buttonVariants({ size: "lg", className: "w-full" })}>
+          Go to your account
+        </Link>
+      </CenteredCard>
+    );
+  }
+
   if (invite.state !== "valid") {
     const copy = UNUSABLE[invite.state];
     return (
