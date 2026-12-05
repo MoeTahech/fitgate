@@ -1,6 +1,5 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { getRequestIpHash } from "@/lib/request-ip";
@@ -30,6 +29,5 @@ export async function acceptInviteAction(_previous: AcceptFormState, formData: F
   const result = await acceptTrainerInvite({ userId: user.id, token: token.data, ipHash: await getRequestIpHash() });
   if (!result.ok) return { status: "error", message: MESSAGES[result.code] };
 
-  refresh();
   return { status: "accepted" };
 }

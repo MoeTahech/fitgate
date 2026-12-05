@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import type { InviteStatus, MembershipInvite, MembershipMember } from "@/generated/prisma/client";
+import type { MembershipInvite, MembershipMember } from "@/generated/prisma/client";
 import { emailSchema } from "@/lib/auth/schemas";
 import { generateToken, sha256 } from "@/lib/crypto";
 import { db } from "@/lib/db";
@@ -448,17 +448,13 @@ export async function leaveMembership(input: LeaveMembershipInput): Promise<Seat
 
 export type MembershipInviteLookup =
   | { state: "valid"; email: string; inviterName: string; planName: string }
-  | { state: "expired" | "revoked" | "accepted" | "ended" | "not_found" };
-
-const LOOKUP_STATES: Record<Exclude<InviteStatus, "PENDING">, Exclude<MembershipInviteLookup["state"], "valid">> = {
-  ACCEPTED: "accepted",
-  REVOKED: "revoked",
-  EXPIRED: "expired",
-};
+  | { state: "accepted"; acceptedById: string | null; planName: string }
+  | { state: "expired" | "revoked" | "ended" | "not_found" };
 
 /**
  * Public lookup for the accept page by token; marks the invite EXPIRED if its time has passed.
  * An invite revoked by the system, or on a membership whose period is over, reads as `ended`.
+ * `acceptedById` lets the page confirm to the person who accepted; it is never rendered.
  */
 export async function findMembershipInviteByToken(token: string): Promise<MembershipInviteLookup> {
   if (!tokenSchema.safeParse(token).success) return { state: "not_found" };
@@ -475,13 +471,18 @@ export async function findMembershipInviteByToken(token: string): Promise<Member
       email: true,
       status: true,
       revokedById: true,
+      acceptedById: true,
       invitedBy: { select: { name: true } },
       membership: { include: { plan: true } },
     },
   });
   if (!invite) return { state: "not_found" };
   if (invite.status === "REVOKED" && invite.revokedById === null) return { state: "ended" };
-  if (invite.status !== "PENDING") return { state: LOOKUP_STATES[invite.status] };
+  if (invite.status === "ACCEPTED") {
+    return { state: "accepted", acceptedById: invite.acceptedById, planName: invite.membership.plan.name };
+  }
+  if (invite.status === "REVOKED") return { state: "revoked" };
+  if (invite.status === "EXPIRED") return { state: "expired" };
   if (isEnded(invite.membership) || isOverdue(invite.membership, now)) return { state: "ended" };
   return { state: "valid", email: invite.email, inviterName: invite.invitedBy.name, planName: invite.membership.plan.name };
 }

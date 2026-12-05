@@ -201,9 +201,13 @@ export async function acceptTrainerInvite(input: z.input<typeof acceptInput>): P
 
 export type InviteLookup =
   | { state: "valid"; email: string; expiresAt: Date }
-  | { state: "expired" | "revoked" | "accepted" | "not_found" };
+  | { state: "accepted"; acceptedById: string | null }
+  | { state: "expired" | "revoked" | "not_found" };
 
-/** Public lookup for the accept page; marks the invite EXPIRED if its time has passed. */
+/**
+ * Public lookup for the accept page; marks the invite EXPIRED if its time has passed.
+ * `acceptedById` lets the page confirm to the person who accepted; it is never rendered.
+ */
 export async function findInviteByToken(token: string): Promise<InviteLookup> {
   if (!tokenSchema.safeParse(token).success) return { state: "not_found" };
   const tokenHash = sha256(token);
@@ -211,10 +215,14 @@ export async function findInviteByToken(token: string): Promise<InviteLookup> {
     where: { tokenHash, status: "PENDING", expiresAt: { lte: new Date() } },
     data: { status: "EXPIRED" },
   });
-  const invite = await db.trainerInvite.findUnique({ where: { tokenHash }, select: { email: true, status: true, expiresAt: true } });
+  const invite = await db.trainerInvite.findUnique({
+    where: { tokenHash },
+    select: { email: true, status: true, expiresAt: true, acceptedById: true },
+  });
   if (!invite) return { state: "not_found" };
   if (invite.status === "PENDING") return { state: "valid", email: invite.email, expiresAt: invite.expiresAt };
-  return { state: invite.status === "ACCEPTED" ? "accepted" : invite.status === "REVOKED" ? "revoked" : "expired" };
+  if (invite.status === "ACCEPTED") return { state: "accepted", acceptedById: invite.acceptedById };
+  return { state: invite.status === "REVOKED" ? "revoked" : "expired" };
 }
 
 export type TrainerInviteListItem = {

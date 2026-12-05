@@ -1,6 +1,5 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { z } from "zod";
 import { getSessionUser } from "@/lib/auth/session";
 import { membershipErrorResult } from "@/lib/memberships-ui/messages";
@@ -48,6 +47,5 @@ export async function acceptInviteAction(_previous: AcceptFormState, formData: F
     throw error;
   }
 
-  refresh();
   return { status: "accepted" };
 }

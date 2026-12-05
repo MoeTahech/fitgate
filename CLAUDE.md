@@ -412,6 +412,10 @@ Leave the AGENTS.md block in place (auto-written by `next dev`).
   own role change), leave with `hardNavigate()` from `src/lib/auth/navigation.ts`,
   not `router.push/replace/refresh`: client navigations keep the root layout and
   the browser-cached `getCurrentUser()` result, so the old user would still show.
+  The invite accept forms (`src/app/invite/*/[token]/accept-form.tsx`) hard-navigate to their own
+  invite URL after every successful accept (their actions don't call `refresh()`); the page then
+  shows an "Invite accepted" card to the user in the invite's `acceptedById`, and "This invite has
+  been used" to anyone else (`docs/plans/invite-accept.md`).
 - Session reads and other request data sit behind `<Suspense>` (`cacheComponents`).
   With `partialPrefetching`, prefetch prerenders can read `headers()`/`cookies()`/
   `params`, so those are no suspension point: call `await io()` (from `next/cache`)
